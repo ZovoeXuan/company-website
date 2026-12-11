@@ -4,18 +4,22 @@ import { useRoute } from 'vue-router'
 import ArticleBody from '../../../shared/ArticleBody.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
-import { getCase } from '@/api/public'
-import { openConsult } from '@/composables/consult'
+import { getCase, getCases } from '@/api/public'
 import { usePageMeta } from '@/composables/usePageMeta'
+import { useRealtimeSync } from '@/composables/useRealtimeSync'
 import { ApiError } from '@/api/http'
-import type { CaseDetail, MediaRef } from '@/data/types'
+import { ALL_BENCHMARK_CASES, findBenchmarkCaseDetail } from '@/data/benchmarkCases'
+import type { CaseDetail, CaseSummary, MediaRef } from '@/data/types'
 
 const route = useRoute()
 const data = ref<CaseDetail | null>(null)
+const relatedCases = ref<CaseSummary[]>([])
 const loading = ref(true)
 const failed = ref(false)
+let loadSeq = 0
 
-const heroMedia = computed<MediaRef | null>(() => data.value?.hero ?? data.value?.cover ?? null)
+const categoryLabel = computed(() => data.value?.categoryName || data.value?.industry || '')
+const formattedDate = computed(() => formatDate(data.value?.displayTime))
 
 usePageMeta(() => ({
   title: data.value ? `${data.value.title}｜客户案例` : '案例详情',
@@ -23,32 +27,118 @@ usePageMeta(() => ({
   noindex: !loading.value && !data.value,
 }))
 
+function formatDate(raw?: string | null): string {
+  if (!raw) return ''
+  const trimmed = raw.trim()
+  const m = trimmed.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/)
+  if (m) {
+    return `${m[1]}.${m[2].padStart(2, '0')}.${m[3].padStart(2, '0')}`
+  }
+  return trimmed.replace(/[-/]/g, '.')
+}
+
 function isVideo(media: MediaRef | null): boolean {
   return media?.type === 'VIDEO'
 }
 
-async function load() {
-  loading.value = true
-  failed.value = false
+function pickRelated(items: CaseSummary[], currentId: string, currentCategoryId?: string | null): CaseSummary[] {
+  const filtered = items.filter((item) => String(item.id) !== currentId)
+  if (currentCategoryId) {
+    const sameCat = filtered.filter((item) => item.categoryId === currentCategoryId)
+    const others = filtered.filter((item) => item.categoryId !== currentCategoryId)
+    return [...sameCat, ...others].slice(0, 3)
+  }
+  return filtered.slice(0, 3)
+}
+
+async function loadRelated(currentId: string, currentCategoryId: string | null | undefined, seq: number) {
   try {
-    data.value = await getCase(String(route.params.id))
+    const res = await getCases({ page: 1, pageSize: 6 })
+    if (seq !== loadSeq) return
+    const items = Array.isArray(res?.items) ? res.items : []
+    const picked = pickRelated(items, currentId, currentCategoryId)
+    if (picked.length > 0) {
+      relatedCases.value = picked
+      return
+    }
+  } catch {
+    // 静默回退到离线标杆案例
+  }
+  if (seq !== loadSeq) return
+  if (currentId.startsWith('b-')) {
+    const fallbackPool = Object.values(ALL_BENCHMARK_CASES).flat()
+    relatedCases.value = pickRelated(fallbackPool, currentId, currentCategoryId)
+  } else {
+    relatedCases.value = []
+  }
+}
+
+async function load() {
+  const seq = ++loadSeq
+  const idStr = String(route.params.id || '')
+  if (!data.value || String(data.value.id) !== idStr) {
+    loading.value = true
+    relatedCases.value = []
+  }
+  failed.value = false
+
+  if (idStr.startsWith('b-')) {
+    const benchmark = findBenchmarkCaseDetail(idStr)
+    if (benchmark) {
+      data.value = benchmark
+      loading.value = false
+      void loadRelated(idStr, benchmark.categoryId, seq)
+      return
+    }
+  }
+
+  try {
+    const detail = await getCase(idStr)
+    if (seq !== loadSeq) return
+    data.value = detail
+    void loadRelated(idStr, detail.categoryId, seq)
   } catch (error) {
-    data.value = null
-    failed.value = !(error instanceof ApiError && (error.status === 404 || error.status === 400))
+    if (seq !== loadSeq) return
+    if (error instanceof ApiError && (error.status === 404 || error.status === 400)) {
+      const benchmark = findBenchmarkCaseDetail(idStr)
+      if (benchmark) {
+        data.value = benchmark
+        void loadRelated(idStr, benchmark.categoryId, seq)
+        return
+      }
+      data.value = null
+      failed.value = false
+    } else {
+      data.value = null
+      failed.value = true
+    }
   } finally {
-    loading.value = false
+    if (seq === loadSeq) {
+      loading.value = false
+    }
   }
 }
 
 watch(() => route.params.id, load)
+useRealtimeSync(['contentVersion', 'siteConfigVersion'], () => {
+  void load()
+})
+
 onMounted(load)
 </script>
 
 <template>
-  <div v-if="loading" class="container state" aria-busy="true"><div class="skeleton"></div></div>
+  <div v-if="loading" class="detail-state" aria-busy="true">
+    <div class="detail-inner">
+      <div class="skeleton"></div>
+    </div>
+  </div>
 
   <div v-else-if="failed">
-    <PageHeader title="案例加载失败" :crumbs="[{ label: '首页', path: '/' }, { label: '客户案例', path: '/cases' }, { label: '加载失败' }]" />
+    <PageHeader
+      title="案例加载失败"
+      :crumbs="[{ label: '首页', path: '/' }, { label: '客户案例', path: '/cases' }, { label: '加载失败' }]"
+    />
     <section class="section">
       <div class="container">
         <EmptyState title="内容加载失败" description="可能是网络或服务异常，请稍后重试。">
@@ -59,7 +149,10 @@ onMounted(load)
   </div>
 
   <div v-else-if="!data">
-    <PageHeader title="案例不存在" :crumbs="[{ label: '首页', path: '/' }, { label: '客户案例', path: '/cases' }, { label: '未找到' }]" />
+    <PageHeader
+      title="案例不存在"
+      :crumbs="[{ label: '首页', path: '/' }, { label: '客户案例', path: '/cases' }, { label: '未找到' }]"
+    />
     <section class="section">
       <div class="container">
         <EmptyState title="该案例可能已下线或链接有误">
@@ -69,309 +162,486 @@ onMounted(load)
     </section>
   </div>
 
-  <div v-else>
-    <PageHeader
-      :title="data.title"
-      :description="data.summary"
-      eyebrow="CUSTOMER STORY"
-      :crumbs="[
-        { label: '首页', path: '/' },
-        { label: '客户案例', path: '/cases' },
-        { label: data.industry || data.categoryName || '案例详情' },
-      ]"
-    />
+  <article v-else class="detail-page">
+    <!-- Band 1: 浅冷灰顶栏 -->
+    <header class="detail-top">
+      <div class="detail-inner">
+        <nav class="detail-crumb" aria-label="面包屑">
+          <RouterLink to="/cases" class="detail-crumb__link">客户案例</RouterLink>
+          <template v-if="categoryLabel">
+            <span class="detail-crumb__sep" aria-hidden="true">/</span>
+            <span class="detail-crumb__current">{{ categoryLabel }}</span>
+          </template>
+        </nav>
 
-    <section class="section case">
-      <div class="container">
-        <div v-if="heroMedia" v-reveal class="case__hero media-frame">
-          <video
-            v-if="isVideo(heroMedia)"
-            :src="heroMedia.url"
-            autoplay
-            muted
-            loop
-            playsinline
-            preload="metadata"
-          ></video>
-          <img v-else :src="heroMedia.url" :alt="heroMedia.alt || data.title" loading="lazy" />
+        <h1 class="detail-title">{{ data.title }}</h1>
+
+        <div
+          v-if="formattedDate || categoryLabel || data.logo?.url || data.customerName"
+          class="detail-meta"
+        >
+          <time v-if="formattedDate" :datetime="data.displayTime" class="detail-meta__date">
+            {{ formattedDate }}
+          </time>
+          <span v-if="categoryLabel" class="detail-meta__pill">{{ categoryLabel }}</span>
+          <img
+            v-if="data.logo?.url"
+            :src="data.logo.url"
+            :alt="data.customerName || data.title"
+            class="detail-meta__logo"
+          />
+          <span v-else-if="data.customerName" class="detail-meta__customer">
+            {{ data.customerName }}
+          </span>
         </div>
+      </div>
+    </header>
 
-        <div class="case__facts">
-          <div v-if="data.customerName" class="case__fact">
-            <p class="case__fact-label">客户</p>
-            <p class="case__fact-value">{{ data.customerName }}</p>
-          </div>
-          <div v-if="data.industry" class="case__fact">
-            <p class="case__fact-label">行业</p>
-            <p class="case__fact-value">{{ data.industry }}</p>
-          </div>
-          <div v-if="data.categoryName" class="case__fact">
-            <p class="case__fact-label">场景</p>
-            <p class="case__fact-value">{{ data.categoryName }}</p>
-          </div>
-        </div>
+    <!-- Band 2: 纯白单栏正文 -->
+    <section class="detail-body">
+      <div class="detail-inner">
+        <ArticleBody :html="data.bodyHtml" :title="data.title" :show-toc="false" />
 
-        <div class="case__layout">
-          <article class="case__main">
-            <ArticleBody :html="data.bodyHtml" :title="data.title" :show-toc="false" />
+        <dl v-if="data.outcomes?.length" class="detail-outcomes" aria-label="关键成果">
+          <div
+            v-for="outcome in data.outcomes"
+            :key="outcome.label"
+            class="detail-outcomes__item"
+          >
+            <dt class="detail-outcomes__label">{{ outcome.label }}</dt>
+            <dd class="detail-outcomes__value">{{ outcome.displayValue }}</dd>
+          </div>
+        </dl>
 
-            <dl v-if="data.outcomes?.length" class="case__outcomes" aria-label="关键结果">
-              <div v-for="outcome in data.outcomes ?? []" :key="outcome.label" class="case__outcome">
-                <dt>{{ outcome.label }}</dt>
-                <dd>{{ outcome.displayValue }}</dd>
+        <blockquote v-if="data.quoteText" class="detail-quote">
+          <p class="detail-quote__text">“{{ data.quoteText }}”</p>
+          <footer v-if="data.quoteAuthor" class="detail-quote__author">
+            —— {{ data.quoteAuthor }}
+          </footer>
+        </blockquote>
+      </div>
+    </section>
+
+    <!-- Band 3: 相关阅读 -->
+    <section v-if="relatedCases.length" class="detail-related-wrap" aria-labelledby="related-heading">
+      <div class="detail-inner">
+        <div class="detail-related">
+          <h2 id="related-heading" class="detail-related__heading">相关阅读</h2>
+          <div class="detail-related__list">
+            <RouterLink
+              v-for="item in relatedCases"
+              :key="item.id"
+              :to="`/cases/${item.id}`"
+              class="related-card"
+            >
+              <div class="related-card__thumb">
+                <video
+                  v-if="item.cover?.url && isVideo(item.cover)"
+                  :src="item.cover.url"
+                  muted
+                  playsinline
+                  preload="metadata"
+                  class="related-card__img"
+                ></video>
+                <img
+                  v-else-if="item.cover?.url"
+                  :src="item.cover.url"
+                  :alt="item.cover.alt || item.title"
+                  loading="lazy"
+                  class="related-card__img"
+                />
+                <div v-else class="related-card__placeholder" aria-hidden="true">
+                  {{ item.categoryName || item.industry || '案例' }}
+                </div>
               </div>
-            </dl>
-
-            <blockquote v-if="data.quoteText" class="case__quote">
-              <p class="case__quote-text">“{{ data.quoteText }}”</p>
-              <footer v-if="data.quoteAuthor" class="case__quote-author">—— {{ data.quoteAuthor }}</footer>
-            </blockquote>
-
-            <section v-if="data.relatedProducts?.length" class="related" aria-labelledby="related-products">
-              <h2 id="related-products" class="block-title">用到的产品</h2>
-              <ul class="related__list">
-                <li v-for="item in data.relatedProducts ?? []" :key="item.id">
-                  <RouterLink :to="`/products/${item.id}`" class="related__link">
-                    <span>{{ item.title }}</span>
-                    <span class="related__arrow" aria-hidden="true">→</span>
-                  </RouterLink>
-                </li>
-              </ul>
-            </section>
-
-            <section v-if="data.relatedSolutions?.length" class="related" aria-labelledby="related-solutions">
-              <h2 id="related-solutions" class="block-title">相关方案</h2>
-              <ul class="related__list">
-                <li v-for="item in data.relatedSolutions ?? []" :key="item.id">
-                  <RouterLink :to="`/solutions/${item.id}`" class="related__link">
-                    <span>{{ item.title }}</span>
-                    <span class="related__arrow" aria-hidden="true">→</span>
-                  </RouterLink>
-                </li>
-              </ul>
-            </section>
-          </article>
-
-          <aside class="case__aside" aria-label="咨询">
-            <div class="aside-card">
-              <p class="aside-card__kicker">SIMILAR SCENARIO?</p>
-              <p class="aside-card__title">想了解同类场景的做法？</p>
-              <p class="aside-card__desc">我们可以在沟通前先给出判断：这个问题是否值得做、大概需要多少投入。</p>
-              <button
-                type="button"
-                class="btn btn--primary aside-card__btn"
-                @click="openConsult({ sourcePosition: 'CASE_DETAIL', contentType: 'CASE', contentId: data.id })"
-              >
-                联系我们 <span aria-hidden="true">→</span>
-              </button>
-            </div>
-          </aside>
+              <div class="related-card__body">
+                <h3 class="related-card__title">{{ item.title }}</h3>
+                <p v-if="item.summary" class="related-card__summary">{{ item.summary }}</p>
+                <div
+                  v-if="formatDate(item.displayTime) || item.categoryName || item.industry"
+                  class="related-card__meta"
+                >
+                  <time
+                    v-if="formatDate(item.displayTime)"
+                    :datetime="item.displayTime"
+                    class="related-card__date"
+                  >
+                    {{ formatDate(item.displayTime) }}
+                  </time>
+                  <span
+                    v-if="item.categoryName || item.industry"
+                    class="related-card__tag"
+                  >
+                    {{ item.categoryName || item.industry }}
+                  </span>
+                </div>
+              </div>
+            </RouterLink>
+          </div>
         </div>
       </div>
     </section>
-  </div>
+  </article>
 </template>
 
 <style scoped>
-.case__hero {
-  aspect-ratio: 16 / 7;
-  border-radius: var(--radius-lg);
-  margin-bottom: 48px;
+.detail-page {
+  background: #ffffff;
 }
 
-.case__hero img,
-.case__hero video {
-  height: 100%;
-  object-fit: cover;
+.detail-inner {
+  max-width: 1000px;
+  margin: 0 auto;
 }
 
-.case__facts {
+/* Band 1: 顶栏 */
+.detail-top {
+  background: #f5f7fa;
+  margin-top: var(--header-height, 88px);
+  padding: 48px 20px 52px;
+}
+
+.detail-crumb {
   display: flex;
-  gap: 64px;
+  align-items: center;
   flex-wrap: wrap;
-  padding: 26px 0;
-  border-top: 1px solid var(--c-border);
-  border-bottom: 1px solid var(--c-border);
-  margin-bottom: 64px;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #8a94a6;
 }
 
-.case__fact-label {
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  color: var(--c-text-subtle);
+.detail-crumb__link {
+  color: #64748b;
+  text-decoration: none;
+  transition: color 0.2s ease;
 }
 
-.case__fact-value {
-  margin-top: 6px;
-  font-size: 16px;
-  font-weight: 500;
+.detail-crumb__link:hover {
+  color: var(--c-brand, #2563eb);
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 
-.case__layout {
+.detail-crumb__sep {
+  color: #cbd5e1;
+}
+
+.detail-crumb__current {
+  color: #8a94a6;
+}
+
+.detail-title {
+  margin: 22px 0 0;
+  font-size: clamp(26px, 2.35vw, 34px);
+  font-weight: 700;
+  line-height: 1.45;
+  letter-spacing: -0.015em;
+  color: #111827;
+  text-align: left;
+}
+
+.detail-meta {
+  margin-top: 20px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.detail-meta__date {
+  font-size: 14px;
+  line-height: 1.5;
+  color: #8a94a6;
+  font-variant-numeric: tabular-nums;
+}
+
+.detail-meta__pill {
+  display: inline-flex;
+  align-items: center;
+  background: #e8ecf2;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.4;
+  padding: 3px 14px;
+  border-radius: 999px;
+}
+
+.detail-meta__logo {
+  height: 24px;
+  width: auto;
+  max-width: 110px;
+  object-fit: contain;
+  border-radius: 0;
+  display: block;
+}
+
+.detail-meta__customer {
+  font-size: 14px;
+  line-height: 1.5;
+  color: #64748b;
+}
+
+/* Band 2: 正文 */
+.detail-body {
+  background: #ffffff;
+  padding: 56px 20px 72px;
+}
+
+.detail-cover {
+  margin: 0 0 40px;
+  border-radius: 0;
+  overflow: hidden;
+  background: #f8fafc;
+}
+
+.detail-cover__media {
+  width: 100%;
+  max-height: 540px;
+  object-fit: cover;
+  display: block;
+  border-radius: 0;
+}
+
+/* 关键成果指标（克制直角） */
+.detail-outcomes {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
-  gap: 72px;
-  align-items: start;
-}
-
-.case__outcomes {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 1px;
   margin: 48px 0 0;
-  background: var(--c-border);
-  border-radius: var(--radius);
+  background: #e5e7eb;
+  border: 1px solid #e5e7eb;
+  border-radius: 0;
+}
+
+.detail-outcomes__item {
+  background: #f8fafc;
+  padding: 24px 26px;
+}
+
+.detail-outcomes__label {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #64748b;
+}
+
+.detail-outcomes__value {
+  margin: 8px 0 0;
+  font-size: clamp(26px, 2.8vw, 36px);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: var(--c-brand, #2563eb);
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 客户证言（编辑感直角引文） */
+.detail-quote {
+  margin: 40px 0 0;
+  padding: 28px 32px;
+  background: #f8fafc;
+  border-left: 3px solid var(--c-brand, #2563eb);
+  border-radius: 0;
+}
+
+.detail-quote__text {
+  font-size: 17px;
+  line-height: 1.85;
+  font-weight: 500;
+  color: #1f2937;
+}
+
+.detail-quote__author {
+  margin-top: 14px;
+  font-size: 13px;
+  color: #64748b;
+}
+
+/* Band 3: 相关阅读 */
+.detail-related-wrap {
+  background: #ffffff;
+  padding: 0 20px;
+}
+
+.detail-related {
+  border-top: 1px solid #e5e7eb;
+  padding: 48px 0 80px;
+}
+
+.detail-related__heading {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: #111827;
+  margin: 0 0 28px;
+}
+
+.detail-related__list {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.related-card {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  min-height: 200px;
+  background: #f6f7f9;
+  border-radius: 0;
+  overflow: hidden;
+  text-decoration: none;
+  transition: background-color 0.2s ease;
+}
+
+.related-card:hover {
+  background: #f0f3f7;
+}
+
+.related-card__thumb {
+  position: relative;
+  width: 220px;
+  min-height: 200px;
+  overflow: hidden;
+  background: #e8ecf2;
+  border-radius: 0;
+}
+
+.related-card__img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  border-radius: 0;
+  transition: transform 0.35s ease;
+}
+
+.related-card:hover .related-card__img {
+  transform: scale(1.04);
+}
+
+.related-card__placeholder {
+  width: 100%;
+  height: 100%;
+  min-height: 200px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  text-align: center;
+  font-size: 13px;
+  color: #8a94a6;
+  background: #e8ecf2;
+}
+
+.related-card__body {
+  padding: 28px 36px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.related-card__title {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.5;
+  color: #111827;
+  transition: color 0.2s ease;
+}
+
+.related-card:hover .related-card__title {
+  color: var(--c-brand, #2563eb);
+}
+
+.related-card__summary {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: #64748b;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
 }
 
-.case__outcome {
-  background: var(--c-mist);
-  padding: 28px;
-}
-
-.case__outcome dt {
-  font-size: 12px;
-  color: var(--c-text-muted);
-}
-
-.case__outcome dd {
-  margin: 8px 0 0;
-  font-size: clamp(30px, 3.4vw, 44px);
-  font-weight: 600;
-  letter-spacing: -0.04em;
-  color: var(--c-brand);
-  line-height: 1;
-}
-
-.case__quote {
-  margin: 48px 0 0;
-  padding: 36px 32px;
-  background: var(--c-navy);
-  color: #fff;
-  border-radius: var(--radius);
-}
-
-.case__quote-text {
-  font-size: clamp(22px, 2.4vw, 30px);
-  line-height: 1.6;
-  font-weight: 500;
-  letter-spacing: -0.02em;
-}
-
-.case__quote-author {
-  margin-top: 20px;
-  font-size: 13px;
-  color: rgba(255, 255, 255, 0.55);
-}
-
-.block-title {
-  font-size: 22px;
-  letter-spacing: -0.02em;
-  margin-bottom: 18px;
-}
-
-.related {
-  margin-top: 56px;
-  padding-top: 32px;
-  border-top: 1px solid var(--c-border);
-}
-
-.related__list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.related__link {
+.related-card__meta {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 16px 20px;
-  border: 1px solid var(--c-border);
-  border-radius: var(--radius-sm);
-  transition: border-color 0.2s ease, transform 0.3s var(--ease-out);
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 4px;
 }
 
-.related__link:hover {
-  border-color: var(--c-brand);
-  transform: translateX(4px);
-}
-
-.related__arrow {
-  color: var(--c-brand);
-}
-
-.case__aside {
-  position: sticky;
-  top: calc(var(--header-height) + 28px);
-}
-
-.aside-card {
-  border-radius: var(--radius);
-  background: var(--c-surface);
-  padding: 30px 26px;
-}
-
-.aside-card__kicker {
-  font-size: 10px;
-  letter-spacing: 0.16em;
-  color: var(--c-text-subtle);
-  margin-bottom: 16px;
-}
-
-.aside-card__title {
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 1.5;
-}
-
-.aside-card__desc {
-  margin-top: 12px;
+.related-card__date {
   font-size: 13px;
-  line-height: 1.8;
-  color: var(--c-text-muted);
+  color: #8a94a6;
+  font-variant-numeric: tabular-nums;
 }
 
-.aside-card__btn {
-  width: 100%;
-  margin-top: 22px;
+.related-card__tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 12px;
+  border-radius: 999px;
+  background: #e8ecf2;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.4;
 }
 
-.state {
-  padding: 72px 24px;
+/* 加载骨架 */
+.detail-state {
+  margin-top: var(--header-height, 88px);
+  padding: 56px 20px 80px;
 }
 
 .skeleton {
-  height: 320px;
-  border-radius: var(--radius);
-  background: var(--c-surface);
+  height: 360px;
+  border-radius: 0;
+  background: linear-gradient(100deg, #f1f5f9 20%, #f8fafc 40%, #f1f5f9 60%);
+  background-size: 200% 100%;
 }
 
-@media (max-width: 980px) {
-  .case__hero {
-    aspect-ratio: 16 / 10;
-    margin-bottom: 36px;
+@media (max-width: 767px) {
+  .detail-top {
+    padding: 36px 20px 40px;
   }
-  .case__layout {
+
+  .detail-body {
+    padding: 40px 20px 56px;
+  }
+
+  .detail-quote {
+    padding: 22px 20px;
+  }
+
+  .detail-related {
+    padding: 36px 0 60px;
+  }
+}
+
+@media (max-width: 640px) {
+  .related-card {
     grid-template-columns: 1fr;
-    gap: 40px;
+    min-height: 0;
   }
-  .case__aside {
-    position: static;
-  }
-  .case__facts {
-    gap: 32px;
-    margin-bottom: 40px;
-  }
-}
 
-@media (max-width: 720px) {
-  .case__quote {
-    padding: 26px 22px;
+  .related-card__thumb {
+    width: 100%;
+    height: 200px;
+    min-height: 200px;
+  }
+
+  .related-card__body {
+    padding: 20px 22px;
+  }
+
+  .related-card__title {
+    font-size: 17px;
   }
 }
 </style>

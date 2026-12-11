@@ -16,12 +16,10 @@ watch(
   async (isOpen) => {
     if (isOpen) {
       document.addEventListener('keydown', onKeydown)
-      document.body.style.overflow = 'hidden'
       await nextTick()
       videoRef.value?.play().catch(() => {})
     } else {
       document.removeEventListener('keydown', onKeydown)
-      document.body.style.overflow = ''
       if (videoRef.value) {
         videoRef.value.pause()
       }
@@ -31,7 +29,6 @@ watch(
 
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeydown)
-  document.body.style.overflow = ''
 })
 </script>
 
@@ -74,6 +71,8 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   padding: 24px;
+  overflow: hidden;
+  overscroll-behavior: contain;
   animation: fadeIn 0.2s ease-out;
 }
 
@@ -85,8 +84,9 @@ onBeforeUnmount(() => {
 .video-dialog {
   width: min(920px, 100%);
   background: #111319;
-  border-radius: 16px;
+  border-radius: 0;
   overflow: hidden;
+  overscroll-behavior: contain;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
   border: 1px solid rgba(255, 255, 255, 0.12);
   display: flex;

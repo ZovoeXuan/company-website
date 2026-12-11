@@ -26,6 +26,18 @@ export default defineConfig({
         target: 'http://127.0.0.1:5173',
         changeOrigin: false,
       },
+      '/images': {
+        target: 'http://127.0.0.1:5173',
+        changeOrigin: false,
+      },
+      '/services': {
+        target: 'http://127.0.0.1:5173',
+        changeOrigin: false,
+      },
+      '/news-banner.jpg': {
+        target: 'http://127.0.0.1:5173',
+        changeOrigin: false,
+      },
     },
   },
 })

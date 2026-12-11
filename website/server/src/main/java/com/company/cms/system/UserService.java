@@ -70,9 +70,13 @@ public class UserService {
         boolean wasActiveAdmin = target.roleCode() == RoleCode.ADMIN && target.enabled();
         boolean staysActiveAdmin = newRole == RoleCode.ADMIN && request.enabled();
 
-        if (wasActiveAdmin && !staysActiveAdmin && users.lockOtherEnabledAdmins(id) == 0) {
-            throw new ApiException(ErrorCode.LAST_ADMIN_PROTECTED,
-                    "不能禁用或降级最后一个启用的管理员");
+        if (wasActiveAdmin && !staysActiveAdmin) {
+            List<Long> enabledAdmins = users.lockAllEnabledAdmins();
+            long remainingOtherAdmins = enabledAdmins.stream().filter(adminId -> adminId != id).count();
+            if (remainingOtherAdmins == 0) {
+                throw new ApiException(ErrorCode.LAST_ADMIN_PROTECTED,
+                        "不能禁用或降级最后一个启用的管理员");
+            }
         }
 
         int updated = users.updateProfile(id, request.displayName().trim(), newRole,

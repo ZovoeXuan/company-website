@@ -36,6 +36,6 @@ public class PublicMediaController {
         }
         MediaService.StoredFile file = mediaService.load(id);
         MediaHttp.write(response, file, range,
-                CacheControl.maxAge(Duration.ofMinutes(5)).cachePublic().mustRevalidate().getHeaderValue(), false);
+                CacheControl.noStore().getHeaderValue(), false);
     }
 }

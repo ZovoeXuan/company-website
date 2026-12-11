@@ -1,4 +1,5 @@
 import type { Directive } from 'vue'
+import { isDraftPreviewMode } from '@/composables/previewMode'
 
 let observer: IntersectionObserver | null = null
 
@@ -28,6 +29,7 @@ export const vReveal: Directive<HTMLElement, number | undefined> = {
   mounted(el, binding) {
     if (
       typeof window === 'undefined' ||
+      isDraftPreviewMode() ||
       typeof IntersectionObserver === 'undefined' ||
       window.matchMedia('(prefers-reduced-motion: reduce)').matches
     ) {

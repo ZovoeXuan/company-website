@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import ConfigPanel from '@/components/ConfigPanel.vue'
 import ContentPicker from '@/components/ContentPicker.vue'
 import LinkEditor, { type LinkValue } from '@/components/LinkEditor.vue'
 import MediaPicker from '@/components/MediaPicker.vue'
+import PageRelationBar from '@/components/PageRelationBar.vue'
 import { useConfig } from '@/composables/useConfig'
+import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
+import { adminMediaPreviewUrl, isVideoMediaUrl, pickedMediaPublicUrl } from '@/utils/format'
 import type { MediaItem } from '@/api/content'
 
 interface HeroItem {
@@ -23,7 +26,6 @@ interface HeroItem {
   buttonTextColor?: string
   kicker?: string
   badgeText?: string
-  watermark?: string
   desktopMediaId: number | null
   mobileMediaId: number | null
   imageAlt: string
@@ -31,54 +33,11 @@ interface HeroItem {
   link: LinkValue | null
 }
 
-interface MetricItem {
-  key?: string
-  sortOrder: number
-  displayValue: string
-  unit: string
-  label: string
-  description: string
-}
-
-interface HotspotItem {
-  label: string
-  path?: string
-  x: number
-  y: number
-  labelX: number
-  labelY: number
-  align?: 'left' | 'right'
-}
-
-interface ShowcaseSubItem {
-  title: string
-  prefix?: string
-  path?: string
-  calloutsText?: string
-}
-
-interface ShowcaseStageItem {
-  key: string
-  title: string
-  description: string
-  morePath: string
-  mode: 'RADAR' | 'PAYMENT' | 'SOLUTIONS'
-  alertLabel?: string
-  alertBaseValue?: number
-  alertUnit?: string
-  paymentTitle?: string
-  paymentSubtitle?: string
-  paymentAmount?: string
-  subItems: ShowcaseSubItem[]
-}
-
 interface ServiceGroup {
   key?: string
   sortOrder: number
   title: string
   tag?: string
-  highlightsText?: string
-  highlights?: string[]
   description: string
   layout?: 'auto' | 'left' | 'right'
   imageMediaId: number | null
@@ -87,85 +46,98 @@ interface ServiceGroup {
   moreLink: LinkValue | null
 }
 
-const DEFAULT_ORDER = ['services', 'cases', 'customers', 'news']
-
-const SECTION_META: Record<string, { name: string; sub: string }> = {
-  services: { name: '核心产品与解决方案', sub: '左右交替卡片灵动排布' },
-  cases: { name: '标杆客户成功案例', sub: '量化成效与高管证言' },
-  customers: { name: '合作客户标识墙', sub: '标杆企业信任背书 Logo 矩阵' },
-  news: { name: '动态资讯与前沿观察', sub: '企业大事件与行业权威动态' },
+interface FeatureSlideItem {
+  key?: string
+  sortOrder: number
+  title: string
+  description: string
+  buttonText: string
+  imageMediaId: number | null
+  imageUrl: string
+  link: LinkValue | null
 }
+
+const VALID_TABS = ['hero', 'services', 'features', 'cases', 'customers', 'news']
 
 const route = useRoute()
 const router = useRouter()
 const activeTab = ref('hero')
+const isDirty = ref(false)
+let suppressDirty = false
+
+useUnsavedGuard(isDirty)
 
 watch(
   () => route.query.tab,
   (t) => {
-    if (t && typeof t === 'string' && ['hero', 'services', 'cases', 'customers', 'news', 'order'].includes(t)) {
+    if (t && typeof t === 'string' && VALID_TABS.includes(t)) {
       activeTab.value = t
     }
   },
   { immediate: true },
 )
 
-function onTabChange(name: any) {
-  const tabName = typeof name === 'string' ? name : name?.props?.name
+function onTabChange(name: unknown) {
+  const tabName = typeof name === 'string' ? name : (name as { props?: { name?: string } })?.props?.name
   if (tabName && route.query.tab !== tabName) {
-    router.replace({ query: { ...route.query, tab: tabName } })
+    void router.replace({ query: { ...route.query, tab: tabName } })
   }
-}
-
-function moveSection(idx: number, dir: number) {
-  const target = idx + dir
-  if (target < 0 || target >= form.sectionOrder.length) return
-  const temp = form.sectionOrder[idx]
-  form.sectionOrder[idx] = form.sectionOrder[target]
-  form.sectionOrder[target] = temp
 }
 
 const pickerOpen = ref(false)
 const pickerKind = ref<'IMAGE' | 'VIDEO' | 'ALL'>('ALL')
+const pickedMediaTypes = reactive<Record<number, 'IMAGE' | 'VIDEO'>>({})
 let pickerCallback: ((media: MediaItem) => void) | null = null
 
 const { view, loading, saving, publishing, loadError, load, save, publish } =
   useConfig<Record<string, any>>('HOME')
 
 const form = reactive({
-  sectionOrder: [...DEFAULT_ORDER],
   hero: { items: [] as HeroItem[] },
-  metrics: {
+  services: {
     enabled: true,
-    brandPrefix: '',
-    title: '产品展示',
+    title: '核心产品',
     subtitle: '',
-    items: [] as MetricItem[],
-    hotspots: [] as HotspotItem[],
+    groups: [] as ServiceGroup[],
   },
-  showcaseStages: [] as ShowcaseStageItem[],
-  services: { enabled: true, title: '核心产品与行业方案', subtitle: '', groups: [] as ServiceGroup[] },
+  features: {
+    enabled: true,
+    items: [] as FeatureSlideItem[],
+  },
   cases: { enabled: true, title: '客户案例', subtitle: '', contentIds: [] as number[] },
-  customers: { enabled: true, title: '合作客户', subtitle: '', contentIds: [] as number[] },
-  news: { enabled: true, title: '最新动态', subtitle: '', mode: 'LATEST' as 'SELECTED' | 'LATEST', limit: 3, contentIds: [] as number[] },
-  consultation: {
-    title: '了解适合您的数字化服务',
+  customers: {
+    enabled: true,
+    title: '客户标识',
     subtitle: '',
-    buttonText: '立即咨询',
-    link: { type: 'CONSULT' } as LinkValue | null,
+    marqueeEnabled: false,
+    marqueeSpeed: 5,
+    contentIds: [] as number[],
+  },
+  news: {
+    enabled: true,
+    title: '新闻中心',
+    subtitle: '',
+    mode: 'SELECTED' as 'SELECTED' | 'LATEST',
+    limit: 3,
+    contentIds: [] as number[],
   },
 })
 
-function fill() {
+watch(
+  form,
+  () => {
+    if (!suppressDirty) isDirty.value = true
+  },
+  { deep: true },
+)
+
+async function fill() {
   const draft = view.value?.draft
   if (!draft) return
-
-  if (Array.isArray(draft.sectionOrder) && draft.sectionOrder.length > 0) {
-    form.sectionOrder = [...draft.sectionOrder]
-  }
+  suppressDirty = true
 
   form.hero.items = (draft.hero?.items ?? []).map((item: any, idx: number) => ({
-    key: item.key,
+    key: item.key || `hero-${idx + 1}`,
     enabled: item.enabled ?? true,
     sortOrder: item.sortOrder ?? (idx + 1) * 10,
     title: item.title ?? '',
@@ -178,75 +150,42 @@ function fill() {
     buttonTextColor: item.buttonTextColor ?? '',
     kicker: item.kicker ?? '',
     badgeText: item.badgeText ?? '',
-    watermark: item.watermark ?? '',
     desktopMediaId: item.desktopMediaId != null ? Number(item.desktopMediaId) : null,
     mobileMediaId: item.mobileMediaId != null ? Number(item.mobileMediaId) : null,
     imageAlt: item.imageAlt ?? '',
-    buttonText: item.buttonText ?? '了解详情',
-    link: (item.link as LinkValue | null) ?? { type: 'CONSULT' },
+    buttonText: item.buttonText ?? '',
+    link: (item.link as LinkValue | null) ?? null,
   }))
-
-  form.metrics.enabled = draft.metrics?.enabled ?? true
-  form.metrics.brandPrefix = draft.metrics?.brandPrefix ?? ''
-  form.metrics.title = draft.metrics?.title || '核心运营指标'
-  form.metrics.subtitle = draft.metrics?.subtitle ?? ''
-  form.metrics.items = (draft.metrics?.items ?? []).map((m: any, idx: number) => ({
-    key: m.key,
-    sortOrder: m.sortOrder ?? (idx + 1) * 10,
-    displayValue: m.displayValue ?? '',
-    unit: m.unit ?? '',
-    label: m.label ?? '',
-    description: m.description ?? '',
-  }))
-  form.metrics.hotspots = Array.isArray(draft.metrics?.hotspots)
-    ? draft.metrics.hotspots.map((h: any) => ({ ...h }))
-    : []
-
-  if (Array.isArray(draft.showcaseStages) && draft.showcaseStages.length > 0) {
-    form.showcaseStages = draft.showcaseStages.map((st: any) => ({
-      key: st.key ?? 'stage',
-      title: st.title ?? '',
-      description: st.description ?? '',
-      morePath: st.morePath ?? '/products',
-      mode: st.mode ?? 'RADAR',
-      alertLabel: st.alertLabel ?? '',
-      alertBaseValue: st.alertBaseValue ?? 0,
-      alertUnit: st.alertUnit ?? '',
-      paymentTitle: st.paymentTitle ?? '',
-      paymentSubtitle: st.paymentSubtitle ?? '',
-      paymentAmount: st.paymentAmount ?? '',
-      subItems: (st.subItems ?? []).map((sub: any) => ({
-        title: sub.title ?? '',
-        prefix: sub.prefix ?? '',
-        path: sub.path ?? '/products',
-        calloutsText: Array.isArray(sub.callouts)
-          ? sub.callouts.map((c: any) => c.label).join(' / ')
-          : '',
-      })),
-    }))
-  } else {
-    form.showcaseStages = []
-  }
 
   form.services = {
     enabled: draft.services?.enabled ?? true,
-    title: draft.services?.title ?? '核心产品与行业方案',
+    title: draft.services?.title ?? '核心产品',
     subtitle: draft.services?.subtitle ?? '',
-    groups: (draft.services?.groups ?? []).map((g: any, idx: number) => ({
-      key: g.key,
+    groups: (draft.services?.groups ?? []).slice(0, 4).map((g: any, idx: number) => ({
+      key: g.key || `grp-${idx + 1}`,
       sortOrder: g.sortOrder ?? (idx + 1) * 10,
       title: g.title ?? '',
-      tag: g.tag ?? (g.contentType === 'SOLUTION' ? '行业解决方案' : '核心产品系列'),
-      highlightsText: Array.isArray(g.highlights)
-        ? g.highlights.join(' / ')
-        : (typeof g.highlights === 'string' ? g.highlights : ''),
-      highlights: Array.isArray(g.highlights) ? g.highlights : [],
+      tag: g.tag ?? '',
       description: g.description ?? '',
       layout: (g.layout as 'auto' | 'left' | 'right') || 'auto',
       imageMediaId: g.imageMediaId != null ? Number(g.imageMediaId) : null,
       contentType: g.contentType === 'SOLUTION' ? 'SOLUTION' : 'PRODUCT',
       contentIds: (g.contentIds ?? []).map((id: any) => Number(id)),
-      moreLink: (g.moreLink as LinkValue | null) ?? { type: 'PAGE', pageCode: 'PRODUCTS' },
+      moreLink: (g.moreLink as LinkValue | null) ?? null,
+    })),
+  }
+
+  form.features = {
+    enabled: draft.features?.enabled ?? true,
+    items: (draft.features?.items ?? []).slice(0, 6).map((f: any, idx: number) => ({
+      key: f.key || `feature-${idx + 1}`,
+      sortOrder: f.sortOrder ?? (idx + 1) * 10,
+      title: f.title ?? '',
+      description: f.description ?? '',
+      buttonText: f.buttonText ?? '了解更多',
+      imageMediaId: f.imageMediaId != null ? Number(f.imageMediaId) : null,
+      imageUrl: f.imageUrl ?? '',
+      link: (f.link as LinkValue | null) ?? { type: 'PAGE', pageCode: 'SERVICE_SUPPLY_CHAIN' },
     })),
   }
 
@@ -259,26 +198,25 @@ function fill() {
 
   form.customers = {
     enabled: draft.customers?.enabled ?? true,
-    title: draft.customers?.title ?? '合作客户',
+    title: draft.customers?.title ?? '合作伙伴',
     subtitle: draft.customers?.subtitle ?? '',
+    marqueeEnabled: Boolean(draft.customers?.marqueeEnabled),
+    marqueeSpeed: Math.max(1, Math.min(10, Number(draft.customers?.marqueeSpeed) || 5)),
     contentIds: (draft.customers?.contentIds ?? []).map((id: any) => Number(id)),
   }
 
   form.news = {
     enabled: draft.news?.enabled ?? true,
-    title: draft.news?.title ?? '最新动态',
+    title: draft.news?.title ?? '新闻中心',
     subtitle: draft.news?.subtitle ?? '',
     mode: draft.news?.mode === 'LATEST' ? 'LATEST' : 'SELECTED',
     limit: draft.news?.limit ?? 3,
     contentIds: (draft.news?.contentIds ?? []).map((id: any) => Number(id)),
   }
 
-  form.consultation = {
-    title: draft.consultation?.title ?? '了解适合您的数字化服务',
-    subtitle: draft.consultation?.subtitle ?? '',
-    buttonText: draft.consultation?.buttonText ?? '立即咨询',
-    link: (draft.consultation?.link as LinkValue | null) ?? { type: 'CONSULT' },
-  }
+  isDirty.value = false
+  await nextTick()
+  suppressDirty = false
 }
 
 function openMedia(kind: 'IMAGE' | 'VIDEO' | 'ALL', cb: (m: MediaItem) => void) {
@@ -288,6 +226,7 @@ function openMedia(kind: 'IMAGE' | 'VIDEO' | 'ALL', cb: (m: MediaItem) => void) 
 }
 
 function onMediaPicked(media: MediaItem) {
+  pickedMediaTypes[Number(media.id)] = media.mediaType === 'VIDEO' ? 'VIDEO' : 'IMAGE'
   if (pickerCallback) {
     pickerCallback(media)
     pickerCallback = null
@@ -295,112 +234,132 @@ function onMediaPicked(media: MediaItem) {
   pickerOpen.value = false
 }
 
-function addHero() {
-  if (form.hero.items.length >= 5) {
-    ElMessage.warning('首屏轮播最多 5 条')
-    return
-  }
-  form.hero.items.push({
-    enabled: true,
-    sortOrder: (form.hero.items.length + 1) * 10,
-    title: '新首屏标题',
-    subtitle: '首屏副标题说明',
-    theme: 'dark',
-    titleColor: '#FFFFFF',
-    subtitleColor: 'rgba(255, 255, 255, 0.92)',
-    kickerColor: '',
-    buttonBgColor: '#FFFFFF',
-    buttonTextColor: '#101014',
-    kicker: '',
-    badgeText: '',
-    watermark: '',
-    desktopMediaId: null,
-    mobileMediaId: null,
-    imageAlt: '',
-    buttonText: '了解详情',
-    link: { type: 'CONSULT' },
+function reindexOrder<T extends { sortOrder: number }>(list: T[]) {
+  list.forEach((item, idx) => {
+    item.sortOrder = (idx + 1) * 10
   })
 }
 
-function move<T>(list: T[], idx: number, delta: number) {
+function move<T extends { sortOrder: number }>(list: T[], idx: number, delta: number) {
   const target = idx + delta
   if (target < 0 || target >= list.length) return
-  const item = list.splice(idx, 1)[0]
-  list.splice(target, 0, item)
+  const [item] = list.splice(idx, 1)
+  list.splice(target, 0, item!)
+  reindexOrder(list)
+}
+
+function addHero() {
+  if (form.hero.items.length >= 5) {
+    ElMessage.warning('首屏焦点的轮播数量最多支持 5 条')
+    return
+  }
+  form.hero.items.push({
+    key: `hero-${Date.now()}`,
+    enabled: true,
+    sortOrder: (form.hero.items.length + 1) * 10,
+    title: '新首屏标题',
+    subtitle: '',
+    theme: 'dark',
+    titleColor: '',
+    subtitleColor: '',
+    kickerColor: '',
+    buttonBgColor: '',
+    buttonTextColor: '',
+    kicker: '',
+    badgeText: '',
+    desktopMediaId: null,
+    mobileMediaId: null,
+    imageAlt: '',
+    buttonText: '',
+    link: null,
+  })
 }
 
 function addServiceGroup() {
-  if (form.services.groups.length >= 8) {
-    ElMessage.warning('服务分组最多支持 8 项')
+  if (form.services.groups.length >= 4) {
+    ElMessage.warning('核心产品卡片最多支持 4 组')
     return
   }
   const nextIdx = form.services.groups.length
   form.services.groups.push({
-    key: `key-g${Date.now()}`,
+    key: `grp-${Date.now()}`,
     sortOrder: (nextIdx + 1) * 10,
-    title: `新业务分组 0${nextIdx + 1}`,
-    tag: '核心产品系列',
-    highlightsText: '工业协议全栈解析 / 毫秒级边缘缓存',
-    highlights: ['工业协议全栈解析', '毫秒级边缘缓存'],
+    title: `核心产品 ${nextIdx + 1}`,
+    tag: '',
     description: '',
-    layout: nextIdx % 2 === 0 ? 'left' : 'right',
+    layout: 'auto',
     imageMediaId: null,
     contentType: 'PRODUCT',
     contentIds: [],
-    moreLink: { type: 'PAGE', pageCode: 'PRODUCTS' },
+    moreLink: { type: 'PAGE', pageCode: 'SERVICE_SUPPLY_CHAIN' },
   })
 }
 
+function addFeatureSlide() {
+  if (form.features.items.length >= 6) {
+    ElMessage.warning('核心服务轮播最多支持 6 屏')
+    return
+  }
+  const nextIdx = form.features.items.length
+  form.features.items.push({
+    key: `feature-${nextIdx + 1}`,
+    sortOrder: (nextIdx + 1) * 10,
+    title: '新核心服务标题',
+    description: '',
+    buttonText: '了解更多',
+    imageMediaId: null,
+    imageUrl: '/images/hm2-slide-1.jpg',
+    link: { type: 'PAGE', pageCode: 'SERVICE_SUPPLY_CHAIN' },
+  })
+}
 
+function buildPayload(): Record<string, any> {
+  const payload = JSON.parse(JSON.stringify(form))
+  reindexOrder(payload.hero.items)
+  reindexOrder(payload.services.groups)
+  reindexOrder(payload.features.items)
+  payload.hero.items = payload.hero.items.map((item: HeroItem) => ({
+    ...item,
+    desktopMediaType: item.desktopMediaId ? pickedMediaTypes[item.desktopMediaId] || undefined : undefined,
+    mobileMediaType: item.mobileMediaId ? pickedMediaTypes[item.mobileMediaId] || undefined : undefined,
+    link: item.link?.type === 'NONE' ? null : item.link,
+  }))
+  payload.services.groups = payload.services.groups.map((grp: ServiceGroup) => ({
+    ...grp,
+    imageMediaType: grp.imageMediaId ? pickedMediaTypes[grp.imageMediaId] || undefined : undefined,
+    moreLink: grp.moreLink?.type === 'NONE' ? null : grp.moreLink,
+  }))
+  payload.features.items = payload.features.items.map((f: FeatureSlideItem) => ({
+    ...f,
+    imageMediaType: f.imageMediaId ? pickedMediaTypes[f.imageMediaId] || undefined : undefined,
+    link: f.link?.type === 'NONE' ? null : f.link,
+  }))
+  return payload
+}
 
-const DEFAULT_CALLOUT_COORDS = [
-  { x: 24, y: 18 },
-  { x: 74, y: 31 },
-  { x: 64, y: 46 },
-  { x: 26, y: 74 },
-]
+const livePreviewData = computed(() => ({
+  scope: 'HOME' as const,
+  payload: buildPayload(),
+}))
 
 async function onSave(): Promise<boolean> {
-  const payload = JSON.parse(JSON.stringify(form))
-  payload.services.groups = form.services.groups.map((grp) => ({
-    ...grp,
-    highlights: grp.highlightsText
-      ? grp.highlightsText.split('/').map((s) => s.trim()).filter(Boolean)
-      : (grp.highlights || []),
-  }))
-  payload.showcaseStages = form.showcaseStages.map((st) => ({
-    ...st,
-    subItems: st.subItems.map((sub) => ({
-      title: sub.title,
-      prefix: sub.prefix,
-      path: sub.path,
-      callouts: sub.calloutsText
-        ? sub.calloutsText
-            .split('/')
-            .map((s) => s.trim())
-            .filter(Boolean)
-            .map((label, idx) => ({
-              label,
-              x: DEFAULT_CALLOUT_COORDS[idx % 4].x,
-              y: DEFAULT_CALLOUT_COORDS[idx % 4].y,
-            }))
-        : undefined,
-    })),
-  }))
-  const ok = await save(payload)
-  if (ok) fill()
+  const ok = await save(buildPayload())
+  if (ok) await fill()
   return ok
 }
 
 async function onPublish() {
-  const saved = await onSave()
-  if (saved === false) return
-  if (await publish()) fill()
+  const ok = await publish(buildPayload())
+  if (ok) await fill()
 }
 
-onMounted(async () => {
+async function initLoad() {
   await load()
-  fill()
+  await fill()
+}
+
+onMounted(() => {
+  void initLoad()
 })
 </script>
 
@@ -414,289 +373,301 @@ onMounted(async () => {
     :loading="loading"
     :saving="saving"
     :publishing="publishing"
+    :load-error="loadError"
+    live-preview-path="/"
+    :live-preview-data="livePreviewData"
     @save="onSave"
     @publish="onPublish"
+    @retry="initLoad"
   >
-    <div class="studio-banner">
-      <div>
-        <strong class="studio-banner__title">🎨 想要更直观地边看边改？试试「全站实景交互预演工作台」</strong>
-        <p class="studio-banner__desc">
-          支持在真实官网画布上直接调整模块、修改文字、替换图片/视频、绑定链接，修改结果与当前表单 100% 双向实时互通。
-        </p>
-      </div>
-      <el-button type="primary" @click="router.push('/preview/home')">
-        进入实景交互预演台 →
-      </el-button>
-    </div>
+    <template #tips>
+      <p>官网首页固定按 6 屏节奏展示：首屏焦点轮播 → 核心产品卡片 → 数字供应链垂直轮播 → 客户案例 → 合作伙伴 → 新闻动态。</p>
+      <p>推荐的案例、客户标识与新闻数据直接来自内容管理模块，一处维护全站联动更新。</p>
+    </template>
 
-    <el-alert v-if="loadError" type="error" :closable="false" :title="loadError" class="err" />
+    <PageRelationBar
+      :relations="[
+        { label: '顶栏与下拉菜单', desc: '顶部联动入口', path: '/settings/navigation' },
+        { label: '9大数字供应链专题页', desc: '第3屏跳转目标', path: '/pages/services' },
+        { label: '客户案例库', desc: '第4屏案例来源', path: '/contents/cases' },
+        { label: '合作伙伴库', desc: '第5屏墙面来源', path: '/contents/customers' },
+        { label: '新闻稿件库', desc: '第6屏资讯来源', path: '/contents/news' },
+      ]"
+    />
 
     <el-tabs v-model="activeTab" class="home-tabs" @tab-change="onTabChange">
-      <!-- Tab 1: 首屏 Hero -->
       <el-tab-pane label="1. 首屏轮播" name="hero">
         <p class="tab-hint">
-          支持每屏独立选择深色背景或浅色背景，未选图片时自动使用高还原度内置 3D 舞台背景。
+          全屏焦点轮播，正式上线至少保留 1 条已启用且已配置桌面素材的首屏。
         </p>
         <div v-for="(slide, idx) in form.hero.items" :key="slide.key ?? `hero-${idx}`" class="block-card">
           <div class="block-card__head">
             <strong>首屏 #{{ idx + 1 }}</strong>
-            <el-switch v-model="slide.enabled" active-text="启用" />
-            <el-button link type="danger" @click="form.hero.items.splice(idx, 1)">删除</el-button>
+            <div class="row-actions">
+              <el-switch v-model="slide.enabled" active-text="启用" />
+              <el-button size="small" :disabled="idx === 0" @click="move(form.hero.items, idx, -1)">上移</el-button>
+              <el-button size="small" :disabled="idx === form.hero.items.length - 1" @click="move(form.hero.items, idx, 1)">下移</el-button>
+              <el-button link type="danger" @click="form.hero.items.splice(idx, 1)">删除</el-button>
+            </div>
           </div>
+
           <el-form label-width="140px">
-            <el-form-item label="文字与背景主题">
-              <el-radio-group v-model="slide.theme">
-                <el-radio value="dark">深色背景</el-radio>
-                <el-radio value="light">浅色背景</el-radio>
-              </el-radio-group>
-            </el-form-item>
-            <el-form-item label="文字颜色与样式">
-              <div class="color-pickers-row">
-                <div class="color-picker-item">
-                  <span class="color-label">标题颜色</span>
-                  <el-color-picker v-model="slide.titleColor" />
-                  <el-input v-model="slide.titleColor" size="small" style="width: 110px" placeholder="#FFFFFF" />
-                </div>
-                <div class="color-picker-item">
-                  <span class="color-label">副标题颜色</span>
-                  <el-color-picker v-model="slide.subtitleColor" />
-                  <el-input v-model="slide.subtitleColor" size="small" style="width: 130px" placeholder="#E2E8F0" />
-                </div>
-                <div class="color-picker-item">
-                  <span class="color-label">按钮背景</span>
-                  <el-color-picker v-model="slide.buttonBgColor" />
-                  <el-input v-model="slide.buttonBgColor" size="small" style="width: 110px" placeholder="#FFFFFF" />
-                </div>
-                <div class="color-picker-item">
-                  <span class="color-label">按钮文字</span>
-                  <el-color-picker v-model="slide.buttonTextColor" />
-                  <el-input v-model="slide.buttonTextColor" size="small" style="width: 110px" placeholder="#101014" />
-                </div>
-              </div>
-            </el-form-item>
             <el-form-item label="主标题" required>
-              <el-input v-model="slide.title" maxlength="40" show-word-limit />
+              <el-input v-model="slide.title" type="textarea" :rows="2" maxlength="40" show-word-limit placeholder="支持普通换行，不允许富文本" />
             </el-form-item>
             <el-form-item label="副标题">
               <el-input v-model="slide.subtitle" type="textarea" :rows="2" maxlength="100" show-word-limit />
             </el-form-item>
-            <el-form-item label="讲师署名行">
-              <el-input v-model="slide.kicker" maxlength="60" placeholder="例如：PRODUCT LAUNCH / 核心发布" />
-            </el-form-item>
-            <el-form-item label="大字号提示">
-              <el-input v-model="slide.badgeText" maxlength="20" style="width: 220px" placeholder="例如：免费下载" />
-            </el-form-item>
-            <el-form-item label="背景大字水印">
-              <el-input v-model="slide.watermark" maxlength="20" style="width: 220px" placeholder="可选背景水印文字" />
-            </el-form-item>
-            <el-form-item label="桌面图片/视频">
+            <el-form-item label="桌面端图片/视频" required>
               <div class="media-pick-row">
-                <el-tag v-if="slide.desktopMediaId" type="success">素材 ID: #{{ slide.desktopMediaId }}</el-tag>
-                <span v-else class="muted">未选择时默认渲染内置高还原 3D 视觉舞台</span>
+                <video
+                  v-if="slide.desktopMediaId && pickedMediaTypes[slide.desktopMediaId] === 'VIDEO'"
+                  :src="`/api/admin/media/${slide.desktopMediaId}/file`"
+                  muted
+                  autoplay
+                  loop
+                  playsinline
+                  class="thumb-preview"
+                />
+                <img v-else-if="slide.desktopMediaId" :src="`/api/admin/media/${slide.desktopMediaId}/file`" alt="桌面预览" class="thumb-preview" />
+                <el-tag v-if="slide.desktopMediaId" type="success">素材 #{{ slide.desktopMediaId }}</el-tag>
+                <span v-else class="muted">建议尺寸 1920×850</span>
                 <el-button size="small" @click="openMedia('ALL', (m) => (slide.desktopMediaId = Number(m.id)))">
-                  选择素材
+                  从素材中心选择图片/视频
                 </el-button>
                 <el-button v-if="slide.desktopMediaId" size="small" link type="danger" @click="slide.desktopMediaId = null">
                   清除
                 </el-button>
               </div>
             </el-form-item>
-            <el-form-item label="主按钮文案">
-              <el-input v-model="slide.buttonText" maxlength="12" style="width: 220px" />
+            <el-form-item label="图片替代文本 Alt">
+              <el-input v-model="slide.imageAlt" maxlength="120" show-word-limit placeholder="未填时默认使用首屏主标题" />
+            </el-form-item>
+            <el-form-item label="按钮文案">
+              <el-input v-model="slide.buttonText" maxlength="12" show-word-limit style="width: 220px" placeholder="无按钮请与链接同时留空" />
             </el-form-item>
             <el-form-item label="按钮跳转动作">
-              <LinkEditor v-model="slide.link" :allow-consult="true" />
+              <LinkEditor v-model="slide.link" :allow-consult="true" :allow-none="true" />
             </el-form-item>
           </el-form>
         </div>
-        <el-button @click="addHero">+ 添加首屏轮播项</el-button>
+        <el-button :disabled="form.hero.items.length >= 5" @click="addHero">+ 添加首屏条目</el-button>
       </el-tab-pane>
 
-      <!-- Tab 2: 核心产品与方案分组 -->
-      <el-tab-pane label="2. 核心产品与方案分组" name="services">
+      <el-tab-pane label="2. 核心产品卡片" name="services">
         <div class="tab-toolbar">
           <el-switch v-model="form.services.enabled" active-text="在前台启用该模块" />
-          <el-button type="primary" size="small" @click="addServiceGroup">+ 添加服务分组</el-button>
+          <div class="row-actions">
+            <el-button type="primary" size="small" :disabled="form.services.groups.length >= 4" @click="addServiceGroup">
+              + 添加产品卡片
+            </el-button>
+          </div>
         </div>
         <el-form label-width="140px">
-          <el-form-item label="模块标题">
-            <el-input v-model="form.services.title" maxlength="40" show-word-limit placeholder="核心产品与行业方案" />
-          </el-form-item>
-          <el-form-item label="模块副标题">
-            <el-input v-model="form.services.subtitle" maxlength="200" show-word-limit placeholder="从设备接入到运维决策，覆盖全流程的数字生产力工具" />
+          <el-form-item label="模块大标题">
+            <el-input v-model="form.services.title" maxlength="40" show-word-limit placeholder="例如：核心产品" />
           </el-form-item>
         </el-form>
 
         <div v-for="(grp, gIdx) in form.services.groups" :key="grp.key ?? `grp-${gIdx}`" class="block-card">
           <div class="block-card__head">
-            <div style="display: flex; align-items: center; gap: 10px;">
-              <el-tag effect="dark" size="small">分组 0{{ gIdx + 1 }}</el-tag>
-              <strong style="font-size: 15px;">{{ grp.title || `分组 0${gIdx + 1}` }}</strong>
-            </div>
-            <div>
-              <el-button size="small" :disabled="gIdx === 0" @click="move(form.services.groups, gIdx, -1)">↑ 上移</el-button>
-              <el-button size="small" :disabled="gIdx === form.services.groups.length - 1" @click="move(form.services.groups, gIdx, 1)">↓ 下移</el-button>
-              <el-button size="small" type="danger" text @click="form.services.groups.splice(gIdx, 1)">删除分组</el-button>
+            <strong>产品卡 #{{ gIdx + 1 }}：{{ grp.title || '未命名产品卡' }}</strong>
+            <div class="row-actions">
+              <el-button size="small" :disabled="gIdx === 0" @click="move(form.services.groups, gIdx, -1)">上移</el-button>
+              <el-button size="small" :disabled="gIdx === form.services.groups.length - 1" @click="move(form.services.groups, gIdx, 1)">下移</el-button>
+              <el-button size="small" type="danger" text @click="form.services.groups.splice(gIdx, 1)">删除卡片</el-button>
             </div>
           </div>
 
-          <el-form label-width="160px">
-            <el-form-item label="分组标题" required>
-              <el-input v-model="grp.title" maxlength="30" show-word-limit placeholder="如：设备接入 / 健康与能源" />
+          <el-form label-width="140px">
+            <el-form-item label="卡片标题" required>
+              <el-input v-model="grp.title" maxlength="30" show-word-limit />
             </el-form-item>
-            <el-form-item label="分组胶囊标识">
-              <el-input v-model="grp.tag" maxlength="30" show-word-limit placeholder="如：IoT硬件与边缘网关 / AI能耗与预测性维护" />
+            <el-form-item label="摘要说明" required>
+              <el-input v-model="grp.description" type="textarea" :rows="2" maxlength="200" show-word-limit />
             </el-form-item>
-            <el-form-item label="分组场景描述">
-              <el-input v-model="grp.description" type="textarea" :rows="2" maxlength="200" show-word-limit placeholder="从协议解析到边缘缓存，把不同厂商的设备统一接进来。" />
-            </el-form-item>
-            <el-form-item label="分组亮点特色标签">
-              <el-input
-                v-model="grp.highlightsText"
-                maxlength="120"
-                show-word-limit
-                placeholder="用斜杠分隔，如：工业协议全栈解析 / 毫秒级边缘缓存 / 多厂商设备即插即用"
-              />
-            </el-form-item>
-            <el-form-item label="排版对齐灵动性">
-              <el-radio-group v-model="grp.layout">
-                <el-radio value="auto">自动交替</el-radio>
-                <el-radio value="left">左文右图</el-radio>
-                <el-radio value="right">左图右文</el-radio>
-              </el-radio-group>
-            </el-form-item>
-            <el-form-item label="关联内容类型">
-              <el-radio-group v-model="grp.contentType" @change="grp.contentIds = []">
-                <el-radio value="PRODUCT">产品</el-radio>
-                <el-radio value="SOLUTION">解决方案</el-radio>
-              </el-radio-group>
-            </el-form-item>
-            <el-form-item label="已关联线上卡片">
-              <ContentPicker v-model="grp.contentIds" :content-type="grp.contentType" :max="6" />
-            </el-form-item>
-            <el-form-item label="右侧配图/视频">
+            <el-form-item label="封面图片或视频">
               <div class="media-pick-row">
-                <el-tag v-if="grp.imageMediaId" type="success">已关联媒体 #{{ grp.imageMediaId }}</el-tag>
-                <span v-else class="muted">可选配图/MP4视频</span>
+                <video
+                  v-if="grp.imageMediaId && pickedMediaTypes[grp.imageMediaId] === 'VIDEO'"
+                  :src="`/api/admin/media/${grp.imageMediaId}/file`"
+                  muted
+                  autoplay
+                  loop
+                  playsinline
+                  class="thumb-preview"
+                />
+                <img v-else-if="grp.imageMediaId" :src="`/api/admin/media/${grp.imageMediaId}/file`" alt="卡片预览" class="thumb-preview" />
+                <el-tag v-if="grp.imageMediaId" type="success">素材 #{{ grp.imageMediaId }}</el-tag>
+                <span v-else class="muted">未选择素材，前台将显示暂无图片</span>
                 <el-button size="small" @click="openMedia('ALL', (m) => (grp.imageMediaId = Number(m.id)))">
-                  选择媒体
+                  从素材中心选择图片/视频
                 </el-button>
                 <el-button v-if="grp.imageMediaId" size="small" link type="danger" @click="grp.imageMediaId = null">
                   清除
                 </el-button>
               </div>
             </el-form-item>
-            <el-form-item label="更多跳转链接">
-              <LinkEditor v-model="grp.moreLink" :allow-consult="true" :allow-none="true" />
+            <el-form-item label="点击跳转项目">
+              <LinkEditor
+                v-model="grp.moreLink"
+                :allow-none="false"
+                :allow-consult="false"
+                :allowed-types="['PAGE', 'EXTERNAL']"
+                :allowed-pages="['SERVICE_SUPPLY_CHAIN','SERVICE_TOP_DESIGN','SERVICE_PAPERLESS','SERVICE_VISUAL','SERVICE_IOT_SENSING','SERVICE_IN_TRANSIT','SERVICE_DIGITIZATION','SERVICE_ENERGY','SERVICE_DATA_DECISION','PRODUCTS']"
+              />
             </el-form-item>
           </el-form>
         </div>
       </el-tab-pane>
 
-      <!-- Tab 3: 客户案例 -->
-      <el-tab-pane label="3. 客户成功案例" name="cases">
+      <el-tab-pane label="3. 数字供应链轮播" name="features">
+        <div class="tab-toolbar">
+          <el-switch v-model="form.features.enabled" active-text="在前台启用该模块" />
+          <div class="row-actions">
+            <el-button size="small" link type="primary" @click="router.push('/pages/services')">
+              编辑数字供应链专题 →
+            </el-button>
+            <el-button type="primary" size="small" :disabled="form.features.items.length >= 6" @click="addFeatureSlide">
+              + 添加服务屏
+            </el-button>
+          </div>
+        </div>
+        <p class="tab-hint">
+          对应首页第 3 屏浅灰底垂直切换轮播，与顶部数字供应链下拉菜单共同指向专题页面。
+        </p>
+
+        <div v-for="(feat, fIdx) in form.features.items" :key="feat.key ?? `feat-${fIdx}`" class="block-card">
+          <div class="block-card__head">
+            <strong>轮播第 {{ fIdx + 1 }} 屏：{{ feat.title || '未命名服务' }}</strong>
+            <div class="row-actions">
+              <el-button size="small" :disabled="fIdx === 0" @click="move(form.features.items, fIdx, -1)">上移</el-button>
+              <el-button size="small" :disabled="fIdx === form.features.items.length - 1" @click="move(form.features.items, fIdx, 1)">下移</el-button>
+              <el-button size="small" type="danger" text @click="form.features.items.splice(fIdx, 1)">删除</el-button>
+            </div>
+          </div>
+
+          <el-form label-width="140px">
+            <el-form-item label="服务标题" required>
+              <el-input v-model="feat.title" maxlength="40" show-word-limit placeholder="如：打造数字供应链体系" />
+            </el-form-item>
+            <el-form-item label="服务介绍" required>
+              <el-input v-model="feat.description" type="textarea" :rows="3" maxlength="300" show-word-limit />
+            </el-form-item>
+            <el-form-item label="按钮文案">
+              <el-input v-model="feat.buttonText" maxlength="16" show-word-limit style="width: 220px" placeholder="默认：了解更多" />
+            </el-form-item>
+            <el-form-item label="右侧展示素材">
+              <div class="media-pick-row">
+                <video
+                  v-if="(feat.imageUrl && isVideoMediaUrl(feat.imageUrl)) || (feat.imageMediaId && pickedMediaTypes[feat.imageMediaId] === 'VIDEO')"
+                  :src="feat.imageMediaId ? `/api/admin/media/${feat.imageMediaId}/file` : adminMediaPreviewUrl(feat.imageUrl)"
+                  muted
+                  autoplay
+                  loop
+                  playsinline
+                  class="thumb-preview"
+                />
+                <img
+                  v-else-if="feat.imageMediaId || feat.imageUrl"
+                  :src="feat.imageMediaId ? `/api/admin/media/${feat.imageMediaId}/file` : adminMediaPreviewUrl(feat.imageUrl)"
+                  alt="服务配图预览"
+                  class="thumb-preview"
+                />
+                <el-tag v-if="feat.imageMediaId" type="success">素材 #{{ feat.imageMediaId }}</el-tag>
+                <span v-else class="muted">{{ feat.imageUrl ? '当前使用默认实景图' : '未选择素材，前台将显示暂无图片' }}</span>
+                <el-button size="small" @click="openMedia('ALL', (m) => { feat.imageMediaId = Number(m.id); feat.imageUrl = pickedMediaPublicUrl(m) })">
+                  从素材中心选择图片/视频
+                </el-button>
+                <el-button v-if="feat.imageMediaId || feat.imageUrl" size="small" link type="danger" @click="feat.imageMediaId = null; feat.imageUrl = ''">
+                  清除素材
+                </el-button>
+              </div>
+            </el-form-item>
+            <el-form-item label="按钮跳转动作">
+              <LinkEditor v-model="feat.link" :allow-consult="true" :allow-none="true" />
+            </el-form-item>
+          </el-form>
+        </div>
+        <el-empty v-if="form.features.items.length === 0" description="暂无自定义服务屏，可点击右上方按钮添加" />
+      </el-tab-pane>
+
+      <el-tab-pane label="4. 客户案例推荐" name="cases">
         <div class="tab-toolbar">
           <el-switch v-model="form.cases.enabled" active-text="在前台启用该模块" />
+          <div class="row-actions">
+            <el-button size="small" link type="primary" @click="router.push('/contents/cases')">管理客户案例库 →</el-button>
+            <el-button size="small" link type="primary" @click="router.push('/settings/site?tab=customerStories')">配置案例页底部故事 →</el-button>
+          </div>
         </div>
         <el-form label-width="140px">
           <el-form-item label="模块标题">
-            <el-input v-model="form.cases.title" maxlength="40" show-word-limit placeholder="行业领军企业的共同选择" />
+            <el-input v-model="form.cases.title" maxlength="40" show-word-limit />
           </el-form-item>
-          <el-form-item label="模块副标题">
-            <el-input v-model="form.cases.subtitle" maxlength="200" show-word-limit />
-          </el-form-item>
-          <el-form-item label="精选案例卡片">
+          <el-form-item label="精选案例">
             <ContentPicker v-model="form.cases.contentIds" content-type="CASE" :max="6" />
           </el-form-item>
         </el-form>
       </el-tab-pane>
 
-      <!-- Tab 4: 合作客户 -->
-      <el-tab-pane label="4. 合作客户标识" name="customers">
+      <el-tab-pane label="5. 客户标识墙" name="customers">
         <div class="tab-toolbar">
           <el-switch v-model="form.customers.enabled" active-text="在前台启用该模块" />
+          <div class="row-actions">
+            <el-button size="small" link type="primary" @click="router.push('/contents/customers')">管理客户标识 →</el-button>
+          </div>
         </div>
+        <p class="tab-hint">
+          所有已发布的客户标识都会按排序权重在首页自动完整展示；在下方勾选条目可优先置顶排序。
+        </p>
         <el-form label-width="140px">
           <el-form-item label="模块标题">
-            <el-input v-model="form.customers.title" maxlength="40" show-word-limit placeholder="生态伙伴与标杆客户" />
+            <el-input v-model="form.customers.title" maxlength="40" show-word-limit />
           </el-form-item>
-          <el-form-item label="模块副标题">
-            <el-input v-model="form.customers.subtitle" maxlength="200" show-word-limit />
+          <el-form-item label="横向流动滚动">
+            <el-switch v-model="form.customers.marqueeEnabled" active-text="开启流动" inactive-text="静态平铺" />
+            <span class="muted" style="margin-left: 12px">开启后首页客户标识将横向无缝循环流动，鼠标悬停自动暂停；关闭则居中平铺展示全部</span>
           </el-form-item>
-          <el-form-item label="选择客户标识">
+          <el-form-item v-if="form.customers.marqueeEnabled" label="流动速率">
+            <div style="width: 100%">
+              <div style="display: flex; align-items: center; gap: 14px; width: 100%; max-width: 480px">
+                <el-slider v-model="form.customers.marqueeSpeed" :min="1" :max="10" :step="1" show-input style="flex: 1" />
+              </div>
+              <div class="muted" style="margin-top: 4px">数值越大滚动越快（1 极慢 · 5 适中 · 10 极快），右侧预览实时生效</div>
+            </div>
+          </el-form-item>
+          <el-form-item label="优先置顶标识">
             <ContentPicker v-model="form.customers.contentIds" content-type="CUSTOMER" :max="30" />
           </el-form-item>
         </el-form>
       </el-tab-pane>
 
-      <!-- Tab 5: 新闻动态 -->
-      <el-tab-pane label="5. 最新动态资讯" name="news">
+      <el-tab-pane label="6. 最新动态推荐" name="news">
         <div class="tab-toolbar">
           <el-switch v-model="form.news.enabled" active-text="在前台启用该模块" />
+          <div class="row-actions">
+            <el-button size="small" link type="primary" @click="router.push('/contents/news')">管理新闻列表 →</el-button>
+            <el-button size="small" link type="primary" @click="router.push('/pages/about?tab=news')">关于我们新闻页签 →</el-button>
+          </div>
         </div>
         <el-form label-width="140px">
           <el-form-item label="模块标题">
-            <el-input v-model="form.news.title" maxlength="40" show-word-limit placeholder="最新动态与前沿洞察" />
+            <el-input v-model="form.news.title" maxlength="40" show-word-limit />
           </el-form-item>
           <el-form-item label="展示模式">
             <el-radio-group v-model="form.news.mode">
-              <el-radio value="LATEST">按最新发布日期自动取前 N 条</el-radio>
-              <el-radio value="SELECTED">人工手选指定新闻</el-radio>
+              <el-radio value="SELECTED">人工精选推荐</el-radio>
+              <el-radio value="LATEST">自动同步最新</el-radio>
             </el-radio-group>
           </el-form-item>
           <el-form-item label="展示条数">
             <el-input-number v-model="form.news.limit" :min="1" :max="6" />
           </el-form-item>
-          <el-form-item v-if="form.news.mode === 'SELECTED'" label="手选新闻">
+          <el-form-item v-if="form.news.mode === 'SELECTED'" label="精选新闻稿件">
             <ContentPicker v-model="form.news.contentIds" content-type="NEWS" :max="6" />
           </el-form-item>
         </el-form>
       </el-tab-pane>
-
-      <!-- Tab 6: 首页业务模块上下排序与显示控制 -->
-      <el-tab-pane label="6. 模块显示与排序" name="order">
-        <p class="tab-hint">
-          灵活调整前台首页中核心业务模块的垂直展现顺序与显示/隐藏状态。保存草稿或发布后即时与实景交互工作台和官网同步。
-        </p>
-        <div class="order-list">
-          <div
-            v-for="(key, idx) in form.sectionOrder"
-            :key="key"
-            class="order-item"
-          >
-            <div class="order-item__left">
-              <span class="order-item__num">0{{ idx + 1 }}</span>
-              <div class="order-item__info">
-                <strong class="order-item__name">{{ SECTION_META[key]?.name || key }}</strong>
-                <span class="order-item__sub">{{ SECTION_META[key]?.sub }}</span>
-              </div>
-            </div>
-            <div class="order-item__right">
-              <el-switch
-                v-if="(form as any)[key]"
-                v-model="(form as any)[key].enabled"
-                active-text="启用"
-                inactive-text="隐藏"
-              />
-              <el-button
-                size="small"
-                :disabled="idx === 0"
-                @click="moveSection(idx, -1)"
-              >
-                ↑ 上移
-              </el-button>
-              <el-button
-                size="small"
-                :disabled="idx === form.sectionOrder.length - 1"
-                @click="moveSection(idx, 1)"
-              >
-                ↓ 下移
-              </el-button>
-            </div>
-          </div>
-        </div>
-      </el-tab-pane>
-
     </el-tabs>
 
     <MediaPicker v-model="pickerOpen" :kind="pickerKind" @select="onMediaPicked" />
@@ -708,50 +679,17 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
-  padding: 10px 16px;
-  margin-bottom: 18px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-}
-:deep(.el-form-item__label) {
-  white-space: nowrap !important;
-  word-break: keep-all !important;
-}
-.studio-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 16px 20px;
-  margin-bottom: 18px;
-  border-radius: 10px;
-  background: linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%);
-  border: 1px solid #c4b5fd;
+  gap: 12px;
+  margin-bottom: 14px;
   flex-wrap: wrap;
 }
-.studio-banner__title {
-  font-size: 14.5px;
-  color: #3730a3;
-}
-.studio-banner__desc {
-  margin: 4px 0 0;
-  font-size: 12.5px;
-  color: #4f46e5;
-}
-.err {
-  margin-bottom: 12px;
-}
+
 .tab-hint {
   font-size: 12.5px;
   color: var(--a-text-muted);
   margin: 0 0 14px;
 }
-.sub-h {
-  font-size: 14px;
-  margin: 12px 0;
-}
+
 .block-card {
   border: 1px solid var(--a-border);
   border-radius: 10px;
@@ -759,117 +697,39 @@ onMounted(async () => {
   margin-bottom: 14px;
   background: #fafbfe;
 }
+
 .block-card__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   margin-bottom: 12px;
 }
+
+.row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .media-pick-row {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
 }
+
+.thumb-preview {
+  width: 72px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--a-border);
+  background: #ffffff;
+}
+
 .muted {
   font-size: 12px;
   color: var(--a-text-muted);
-}
-.metric-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
-  flex-wrap: wrap;
-}
-.hotspot-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 12px;
-}
-.hotspot-chip {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--a-text-muted);
-  background: #f8fafc;
-  padding: 8px 12px;
-  border-radius: 6px;
-  border: 1px solid #e2e8f0;
-}
-.hotspot-chip__idx {
-  font-weight: 600;
-  color: #5b4be8;
-  white-space: nowrap;
-}
-.color-pickers-row {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  flex-wrap: wrap;
-}
-.color-picker-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-.color-label {
-  font-size: 12.5px;
-  color: #475569;
-  white-space: nowrap;
-}
-.order-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  max-width: 800px;
-  margin-top: 16px;
-}
-.order-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  transition: all 0.2s;
-}
-.order-item:hover {
-  background: #ffffff;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
-  border-color: #cbd5e1;
-}
-.order-item__left {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-.order-item__num {
-  font-size: 14px;
-  font-weight: 800;
-  color: #64748b;
-  width: 24px;
-}
-.order-item__icon {
-  font-size: 24px;
-}
-.order-item__info {
-  display: flex;
-  flex-direction: column;
-}
-.order-item__name {
-  font-size: 15px;
-  color: #0f172a;
-}
-.order-item__sub {
-  font-size: 12px;
-  color: #64748b;
-  margin-top: 2px;
-}
-.order-item__right {
-  display: flex;
-  align-items: center;
-  gap: 16px;
 }
 </style>

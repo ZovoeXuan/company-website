@@ -40,7 +40,7 @@ public class JsonAuthHandlers implements AuthenticationSuccessHandler, Authentic
     public void onAuthenticationSuccess(HttpServletRequest request, HttpServletResponse response,
                                         Authentication authentication) throws IOException {
         CmsPrincipal principal = (CmsPrincipal) authentication.getPrincipal();
-        rateLimiter.onSuccess(LoginRateLimiter.key(principal.username(), request.getRemoteAddr()));
+        rateLimiter.onSuccess(principal.username(), request.getRemoteAddr());
         authService.onLoginSuccess(principal);
         writer.writeOk(response, request, MeResponse.of(principal));
     }
@@ -49,7 +49,7 @@ public class JsonAuthHandlers implements AuthenticationSuccessHandler, Authentic
     public void onAuthenticationFailure(HttpServletRequest request, HttpServletResponse response,
                                         AuthenticationException exception) throws IOException {
         String username = request.getParameter("username");
-        String key = LoginRateLimiter.key(username, request.getRemoteAddr());
+        String remoteAddr = request.getRemoteAddr();
 
         if (exception instanceof SessionAuthenticationException) {
             writer.write(response, request, ErrorCode.UNAUTHENTICATED,
@@ -57,8 +57,8 @@ public class JsonAuthHandlers implements AuthenticationSuccessHandler, Authentic
             return;
         }
 
-        rateLimiter.onFailure(key);
-        Optional<Duration> locked = rateLimiter.lockedFor(key);
+        rateLimiter.onFailure(username, remoteAddr);
+        Optional<Duration> locked = rateLimiter.lockedFor(username, remoteAddr);
         if (locked.isPresent()) {
             long seconds = Math.max(1, locked.get().toSeconds());
             authService.onLoginFailure(username, "失败次数过多，已临时锁定");
@@ -78,7 +78,7 @@ public class JsonAuthHandlers implements AuthenticationSuccessHandler, Authentic
                                 Authentication authentication) throws IOException {
         if (authentication != null && authentication.getPrincipal() instanceof CmsPrincipal principal) {
             authService.onLogout(principal);
-            rateLimiter.onSuccess(LoginRateLimiter.key(principal.username(), request.getRemoteAddr()));
+            rateLimiter.onSuccess(principal.username(), request.getRemoteAddr());
         }
         writer.writeOk(response, request, null);
     }

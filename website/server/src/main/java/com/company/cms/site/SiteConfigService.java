@@ -4,8 +4,12 @@ import com.company.cms.auth.CmsPrincipal;
 import com.company.cms.common.ApiException;
 import com.company.cms.common.ErrorCode;
 import com.company.cms.common.FieldErrorItem;
+import com.company.cms.common.UtcTime;
+import com.company.cms.content.ContentRefRepository;
 import com.company.cms.content.JsonRefs;
 import com.company.cms.media.MediaRefRepository;
+import com.company.cms.revision.RevisionRepository;
+import com.company.cms.revision.RevisionService;
 import com.company.cms.system.AuditLogService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -13,34 +17,58 @@ import tools.jackson.databind.JsonNode;
 
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
- * 站点配置：草稿保存、发布、公开读取。六个键互不影响，各自独立发布。
- * 公开接口严格执行正向字段白名单，不下发任何 AI 密钥或未定义扩展字段。
+ * 站点配置：草稿保存、发布、公开读取。
+ * - 同时维护 cms_media_ref 与 cms_content_ref（覆盖 HOME/NAVIGATION/SITE 内容防误删）；
+ * - 发布写入校验后的归一化快照；
+ * - 公开接口使用单次全量配置查询 + 正向字段白名单 + 排序字段对齐。
  */
 @Service
 public class SiteConfigService {
+
+    private static final Set<String> BUILTIN_SERVICE_SLUGS = Set.of(
+            "supply-chain",
+            "top-design",
+            "paperless",
+            "visual",
+            "iot-sensing",
+            "in-transit-tracking",
+            "digitization",
+            "energy-monitoring",
+            "data-decision"
+    );
+    private static final Pattern SERVICE_SLUG_PATTERN = Pattern.compile(
+            "^[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])?$");
 
     private final SiteConfigRepository repository;
     private final SiteConfigValidator validator;
     private final LinkResolver links;
     private final AuditLogService audit;
     private final MediaRefRepository mediaRefs;
+    private final ContentRefRepository contentRefs;
     private final PublicVersionService versionService;
+    private final RevisionRepository revisions;
 
     public SiteConfigService(SiteConfigRepository repository, SiteConfigValidator validator,
                              LinkResolver links, AuditLogService audit,
-                             MediaRefRepository mediaRefs, PublicVersionService versionService) {
+                             MediaRefRepository mediaRefs, ContentRefRepository contentRefs,
+                             PublicVersionService versionService,
+                             RevisionRepository revisions) {
         this.repository = repository;
         this.validator = validator;
         this.links = links;
         this.audit = audit;
         this.mediaRefs = mediaRefs;
+        this.contentRefs = contentRefs;
         this.versionService = versionService;
+        this.revisions = revisions;
     }
 
     public Map<String, Object> adminView(SiteConfigKey key) {
@@ -58,6 +86,27 @@ public class SiteConfigService {
         data.put("hasUnpublishedChanges", row.hasUnpublishedChanges());
         data.put("publishedAt", row.publishedAt() == null ? null
                 : row.publishedAt().atOffset(ZoneOffset.UTC).toString());
+        return data;
+    }
+
+    public Map<String, Object> publishedView(SiteConfigKey key) {
+        SiteConfigRow row = requirePublished(key);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("key", key.name());
+        data.put("published", row.published());
+        data.put("publishedVersion", row.publishedVersion());
+        data.put("publishedAt", row.publishedAt() == null ? null
+                : row.publishedAt().atOffset(ZoneOffset.UTC).toString());
+        return data;
+    }
+
+    public Map<String, Object> previewConfig(SiteConfigKey key) {
+        SiteConfigRow row = repository.find(key)
+                .orElseThrow(() -> ApiException.notFound("配置不存在"));
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("key", key.name());
+        data.put("draftVersion", row.draftVersion());
+        data.put("content", row.draft());
         return data;
     }
 
@@ -89,13 +138,122 @@ public class SiteConfigService {
             checkFormPrerequisites(normalized);
         }
 
-        int updated = repository.publish(key, expectedLockVersion, expectedDraftVersion, actor.id());
+        if (row.published() != null && row.publishedVersion() != null) {
+            revisions.recordSnapshot("CONFIG", row.id(), key.name(), row.publishedVersion(),
+                    RevisionService.configLabel(key), row.published(), null,
+                    row.publishedAt() != null ? row.publishedAt() : UtcTime.now());
+        }
+
+        int updated = repository.publish(key, normalized, expectedLockVersion, expectedDraftVersion, actor.id());
         if (updated == 0) {
             throw new ApiException(ErrorCode.VERSION_CONFLICT, "配置已被他人修改，请刷新后重试");
         }
+        replaceDraftRefs(row.id(), normalized);
         mediaRefs.copyStage("CONFIG", row.id(), "DRAFT", "PUBLISHED");
-        audit.success(actor.id(), "CONFIG_PUBLISH", "CONFIG", null, "发布配置 " + key.name());
+        contentRefs.copyStage("CONFIG", row.id(), "DRAFT", "PUBLISHED");
+        revisions.recordSnapshot("CONFIG", row.id(), key.name(), row.draftVersion(),
+                RevisionService.configLabel(key), normalized, actor.id(), UtcTime.now());
+        audit.success(actor.id(), "CONFIG_PUBLISH", "CONFIG", row.id(),
+                row.draftVersion(), row.draftVersion(), "发布配置 " + key.name());
         versionService.evictAfterCommitOrNow();
+    }
+
+    @Transactional
+    public Map<String, Object> discardDraft(SiteConfigKey key, int expectedLockVersion, CmsPrincipal actor) {
+        SiteConfigRow row = repository.find(key)
+                .orElseThrow(() -> ApiException.notFound("配置不存在"));
+        if (row.published() == null || row.publishedVersion() == null) {
+            throw ApiException.validation("draft", "当前配置尚未发布，没有可还原的线上版本");
+        }
+        int updated = repository.discardDraft(key, expectedLockVersion, actor.id());
+        if (updated == 0) {
+            throw new ApiException(ErrorCode.VERSION_CONFLICT, "配置已被他人修改，请刷新后重试");
+        }
+        replaceDraftRefs(row.id(), row.published());
+        audit.success(actor.id(), "CONFIG_DISCARD_DRAFT", "CONFIG", row.id(),
+                row.publishedVersion(), row.publishedVersion(), "放弃未发布草稿，还原为线上版本 " + key.name());
+        return adminView(key);
+    }
+
+    @Transactional
+    public Map<String, Object> resetVersion(SiteConfigKey key, int expectedLockVersion, CmsPrincipal actor) {
+        SiteConfigRow row = repository.find(key)
+                .orElseThrow(() -> ApiException.notFound("配置不存在"));
+        int newDraftVersion;
+        Integer newPublishedVersion;
+        if (row.publishedVersion() == null) {
+            newDraftVersion = 1;
+            newPublishedVersion = null;
+        } else if (row.draftVersion() > row.publishedVersion()) {
+            newDraftVersion = 2;
+            newPublishedVersion = 1;
+        } else {
+            newDraftVersion = 1;
+            newPublishedVersion = 1;
+        }
+        int updated = repository.resetVersion(key, newDraftVersion, newPublishedVersion, expectedLockVersion, actor.id());
+        if (updated == 0) {
+            throw new ApiException(ErrorCode.VERSION_CONFLICT, "配置已被他人修改，请刷新后重试");
+        }
+        revisions.deleteByTarget("CONFIG", row.id());
+        if (newPublishedVersion != null && row.published() != null) {
+            revisions.recordSnapshot("CONFIG", row.id(), key.name(), 1,
+                    RevisionService.configLabel(key), row.published(), actor.id(), UtcTime.now());
+        }
+        audit.success(actor.id(), "CONFIG_VERSION_RESET", "CONFIG", row.id(),
+                newDraftVersion, newPublishedVersion,
+                "重置配置版本号 " + key.name() + " -> draft v" + newDraftVersion
+                        + (newPublishedVersion != null ? " / published v1" : ""));
+        if (newPublishedVersion != null) {
+            versionService.evictAfterCommitOrNow();
+        }
+        return adminView(key);
+    }
+
+    @Transactional
+    public void restoreFromSnapshot(SiteConfigKey key, JsonNode snapshot, int fromVersion,
+                                    boolean alsoPublish, CmsPrincipal actor) {
+        SiteConfigRow row = repository.find(key)
+                .orElseThrow(() -> ApiException.notFound("配置不存在"));
+        JsonNode normalized = validator.validate(key, snapshot);
+        if (alsoPublish) {
+            validator.validateForPublish(key, normalized);
+            if (key == SiteConfigKey.CONTACT) {
+                checkFormPrerequisites(normalized);
+            }
+        }
+        int updated = repository.updateDraft(key, normalized, row.lockVersion(), actor.id());
+        if (updated == 0) {
+            throw new ApiException(ErrorCode.VERSION_CONFLICT, "配置已被他人修改，请刷新后重试");
+        }
+        replaceDraftRefs(row.id(), normalized);
+
+        SiteConfigRow afterDraft = repository.find(key)
+                .orElseThrow(() -> ApiException.notFound("配置不存在"));
+        if (alsoPublish) {
+            if (afterDraft.published() != null && afterDraft.publishedVersion() != null) {
+                revisions.recordSnapshot("CONFIG", afterDraft.id(), key.name(), afterDraft.publishedVersion(),
+                        RevisionService.configLabel(key), afterDraft.published(), null,
+                        afterDraft.publishedAt() != null ? afterDraft.publishedAt() : UtcTime.now());
+            }
+            int pubUpdated = repository.publish(key, normalized, afterDraft.lockVersion(),
+                    afterDraft.draftVersion(), actor.id());
+            if (pubUpdated == 0) {
+                throw new ApiException(ErrorCode.VERSION_CONFLICT, "配置已被他人修改，请刷新后重试");
+            }
+            mediaRefs.copyStage("CONFIG", afterDraft.id(), "DRAFT", "PUBLISHED");
+            contentRefs.copyStage("CONFIG", afterDraft.id(), "DRAFT", "PUBLISHED");
+            revisions.recordSnapshot("CONFIG", afterDraft.id(), key.name(), afterDraft.draftVersion(),
+                    RevisionService.configLabel(key), normalized, actor.id(), UtcTime.now());
+            audit.success(actor.id(), "CONFIG_RESTORE", "CONFIG", afterDraft.id(),
+                    afterDraft.draftVersion(), afterDraft.draftVersion(),
+                    "从历史版本 v" + fromVersion + " 复原并发布配置 " + key.name());
+            versionService.evictAfterCommitOrNow();
+        } else {
+            audit.success(actor.id(), "CONFIG_RESTORE", "CONFIG", afterDraft.id(),
+                    afterDraft.draftVersion(), afterDraft.publishedVersion(),
+                    "从历史版本 v" + fromVersion + " 复原配置草稿 " + key.name());
+        }
     }
 
     private void checkFormPrerequisites(JsonNode contact) {
@@ -119,21 +277,51 @@ public class SiteConfigService {
     }
 
     private void replaceDraftRefs(long configId, JsonNode draft) {
-        List<MediaRefRepository.MediaRefRow> rows = JsonRefs.mediaRefs(draft).stream()
+        List<MediaRefRepository.MediaRefRow> mRows = JsonRefs.mediaRefs(draft).stream()
                 .map(ref -> new MediaRefRepository.MediaRefRow(ref.mediaId(), ref.path()))
                 .toList();
-        mediaRefs.replaceStage("CONFIG", configId, "DRAFT", rows);
+        mediaRefs.replaceStage("CONFIG", configId, "DRAFT", mRows);
+
+        List<ContentRefRepository.RefRow> cRows = JsonRefs.configContentRefs(draft).stream()
+                .map(ref -> new ContentRefRepository.RefRow(ref.contentId(), ref.path()))
+                .toList();
+        contentRefs.replaceStage("CONFIG", configId, "DRAFT", cRows);
     }
 
     public Map<String, Object> publicSiteConfig() {
-        SiteConfigRow site = requirePublished(SiteConfigKey.SITE);
+        Map<SiteConfigKey, SiteConfigRow> all = repository.findAllMap();
+        SiteConfigRow site = all.get(SiteConfigKey.SITE);
+        if (site == null || !site.status().isPublished() || site.published() == null) {
+            throw ApiException.notFound("站点尚未发布");
+        }
         JsonNode siteJson = site.published();
-        SiteConfigRow contactRow = repository.find(SiteConfigKey.CONTACT).orElse(null);
+        SiteConfigRow contactRow = all.get(SiteConfigKey.CONTACT);
         JsonNode contactJson = (contactRow != null && contactRow.status().isPublished()) ? contactRow.published() : null;
+        SiteConfigRow navRow = all.get(SiteConfigKey.NAVIGATION);
+        JsonNode navJson = (navRow != null && navRow.status().isPublished()) ? navRow.published() : null;
+        SiteConfigRow privacy = all.get(SiteConfigKey.PRIVACY);
+        return buildSiteConfigView(siteJson, navJson, contactJson, privacy, false);
+    }
+
+    public Map<String, Object> previewSiteConfig() {
+        Map<SiteConfigKey, SiteConfigRow> all = repository.findAllMap();
+        SiteConfigRow site = all.get(SiteConfigKey.SITE);
+        JsonNode siteJson = (site != null && site.draft() != null) ? site.draft() : tools.jackson.databind.node.MissingNode.getInstance();
+        SiteConfigRow contactRow = all.get(SiteConfigKey.CONTACT);
+        JsonNode contactJson = contactRow != null ? contactRow.draft() : null;
+        SiteConfigRow navRow = all.get(SiteConfigKey.NAVIGATION);
+        JsonNode navJson = navRow != null ? navRow.draft() : null;
+        SiteConfigRow privacy = all.get(SiteConfigKey.PRIVACY);
+        return buildSiteConfigView(siteJson, navJson, contactJson, privacy, true);
+    }
+
+    private Map<String, Object> buildSiteConfigView(JsonNode siteJson, JsonNode navJson, JsonNode contactJson,
+                                                    SiteConfigRow privacy, boolean draftMode) {
         boolean formEnabled = contactJson != null && contactJson.get("formEnabled") != null
                 && contactJson.get("formEnabled").asBoolean(false);
-        boolean smsVerifyEnabled = contactJson == null || contactJson.get("smsVerifyEnabled") == null
-                || contactJson.get("smsVerifyEnabled").asBoolean(true);
+        // 对齐 §7.2：短信验证码默认关闭
+        boolean smsVerifyEnabled = contactJson != null && contactJson.get("smsVerifyEnabled") != null
+                && contactJson.get("smsVerifyEnabled").asBoolean(false);
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("siteName", text(siteJson, "siteName"));
@@ -151,7 +339,6 @@ public class SiteConfigService {
         seoView.put("description", text(seo, "description"));
         data.put("defaultSeo", seoView);
 
-        JsonNode navJson = publishedOrEmpty(SiteConfigKey.NAVIGATION);
         data.put("nav", nav(navJson, formEnabled));
         data.put("megaColumns", megaColumns(navJson));
         data.put("megaCta", megaCta(navJson));
@@ -164,7 +351,10 @@ public class SiteConfigService {
         contact.put("phone", firstNonBlank(text(contactJson, "phone"), text(siteJson.get("contact"), "phone")));
         contact.put("email", firstNonBlank(text(contactJson, "email"), text(siteJson.get("contact"), "email")));
         contact.put("address", firstNonBlank(text(contactJson, "address"), text(siteJson.get("contact"), "address")));
-        contact.put("hours", firstNonBlank(text(contactJson, "hours"), text(siteJson.get("contact"), "hours")));
+        String serviceHours = firstNonBlank(text(contactJson, "serviceHours"),
+                firstNonBlank(text(contactJson, "hours"), text(siteJson.get("contact"), "hours")));
+        contact.put("hours", serviceHours);
+        contact.put("serviceHours", serviceHours);
         contact.put("mapUrl", text(contactJson, "mapUrl"));
         contact.put("qrImageUrl", mediaUrl(contactJson == null ? null : contactJson.get("qrMediaId")));
         contact.put("qrLabel", text(contactJson, "qrLabel"));
@@ -210,10 +400,21 @@ public class SiteConfigService {
             data.put("pageHeroes", pageHeroes);
         }
 
-        SiteConfigRow privacy = repository.find(SiteConfigKey.PRIVACY).orElse(null);
-        data.put("siteConfigVersion", versionService.currentVersion().siteConfigVersion());
-        data.put("privacyVersion", privacy != null && privacy.publishedVersion() != null && privacy.status().isPublished()
-                ? privacy.publishedVersion() : null);
+        data.put("customerStories", publicCustomerStories(siteJson.get("customerStories")));
+
+        JsonNode productsPage = siteJson.get("productsPage");
+        if (productsPage != null && productsPage.isObject()) {
+            data.put("productsPage", productsPage);
+        }
+
+        if (draftMode) {
+            data.put("siteConfigVersion", "draft");
+            data.put("privacyVersion", privacy != null ? privacy.draftVersion() : 1);
+        } else {
+            data.put("siteConfigVersion", versionService.currentVersion().siteConfigVersion());
+            data.put("privacyVersion", privacy != null && privacy.publishedVersion() != null && privacy.status().isPublished()
+                    ? privacy.publishedVersion() : null);
+        }
         return data;
     }
 
@@ -237,10 +438,54 @@ public class SiteConfigService {
                 item.put("label", label.isBlank() ? "官方二维码" : label);
                 item.put("imageUrl", url);
                 if (q.get("mediaId") != null && q.get("mediaId").isNumber()) {
-                    item.put("mediaId", q.get("mediaId").asLong());
+                    // 对齐 §9.1：ID 一律字符串
+                    item.put("mediaId", String.valueOf(q.get("mediaId").asLong()));
                 }
                 list.add(item);
             }
+        }
+        return list;
+    }
+
+    private List<Map<String, Object>> publicCustomerStories(JsonNode rawStories) {
+        List<Map<String, Object>> list = new ArrayList<>();
+        if (rawStories == null || !rawStories.isArray()) {
+            return list;
+        }
+        int idx = 0;
+        for (JsonNode st : rawStories) {
+            if (st == null || !st.isObject()) continue;
+            String quote = text(st, "quote");
+            if (quote.isBlank()) continue;
+            idx++;
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", "story-" + idx);
+            item.put("quote", quote);
+            item.put("author", text(st, "author"));
+            item.put("company", text(st, "company"));
+            item.put("logoText", text(st, "logoText"));
+            String coverUrl = mediaUrl(st.get("coverMediaId"));
+            if (coverUrl == null || coverUrl.isBlank()) {
+                String rawUrl = text(st, "coverUrl");
+                if (rawUrl.startsWith("/api/public/media/")
+                        || rawUrl.startsWith("/images/")
+                        || rawUrl.startsWith("http://")
+                        || rawUrl.startsWith("https://")) {
+                    coverUrl = rawUrl;
+                } else {
+                    coverUrl = "";
+                }
+            }
+            if (st.get("coverMediaId") != null && st.get("coverMediaId").isNumber()) {
+                item.put("coverMediaId", String.valueOf(st.get("coverMediaId").asLong()));
+            }
+            item.put("coverUrl", coverUrl);
+            item.put("videoUrl", text(st, "videoUrl"));
+            String caseId = text(st, "caseId");
+            if (!caseId.isBlank()) {
+                item.put("caseId", caseId);
+            }
+            list.add(item);
         }
         return list;
     }
@@ -258,7 +503,57 @@ public class SiteConfigService {
         SiteConfigRow row = requirePublished(key);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("code", key.name());
+        data.put("version", row.publishedVersion());
+        data.put("publishedAt", row.publishedAt() == null ? null
+                : row.publishedAt().atOffset(ZoneOffset.UTC).toString());
         data.put("content", row.published());
+        return data;
+    }
+
+    public Map<String, Object> publicServicePage(String rawSlug) {
+        String slug = rawSlug == null ? "" : rawSlug.trim();
+        if (!SERVICE_SLUG_PATTERN.matcher(slug).matches()) {
+            throw ApiException.notFound("展示页不存在");
+        }
+        SiteConfigRow site = repository.find(SiteConfigKey.SITE).orElse(null);
+        JsonNode content = null;
+        Integer version = null;
+        if (site != null && site.status().isPublished() && site.published() != null) {
+            version = site.publishedVersion();
+            JsonNode pages = site.published().get("servicePages");
+            if (pages != null && pages.isObject() && pages.get(slug) != null && pages.get(slug).isObject()) {
+                content = pages.get(slug);
+            }
+        }
+        if (content == null && !BUILTIN_SERVICE_SLUGS.contains(slug)) {
+            throw ApiException.notFound("展示页不存在");
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("slug", slug);
+        data.put("version", version);
+        data.put("content", content);
+        return data;
+    }
+
+    public Map<String, Object> previewServicePage(String rawSlug) {
+        String slug = rawSlug == null ? "" : rawSlug.trim();
+        if (!SERVICE_SLUG_PATTERN.matcher(slug).matches()) {
+            throw ApiException.notFound("展示页不存在");
+        }
+        SiteConfigRow site = repository.find(SiteConfigKey.SITE).orElse(null);
+        JsonNode content = null;
+        Integer version = null;
+        if (site != null && site.draft() != null) {
+            version = site.draftVersion();
+            JsonNode pages = site.draft().get("servicePages");
+            if (pages != null && pages.isObject() && pages.get(slug) != null && pages.get(slug).isObject()) {
+                content = pages.get(slug);
+            }
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("slug", slug);
+        data.put("version", version);
+        data.put("content", content);
         return data;
     }
 
@@ -270,13 +565,6 @@ public class SiteConfigService {
         return row;
     }
 
-    private JsonNode publishedOrEmpty(SiteConfigKey key) {
-        return repository.find(key)
-                .filter(row -> row.status().isPublished())
-                .map(SiteConfigRow::published)
-                .orElse(null);
-    }
-
     private List<Map<String, Object>> nav(JsonNode json, boolean formEnabled) {
         List<Map<String, Object>> result = new ArrayList<>();
         if (json == null) {
@@ -286,7 +574,11 @@ public class SiteConfigService {
         if (items == null || !items.isArray()) {
             return result;
         }
-        for (JsonNode item : items) {
+        List<JsonNode> sortedItems = sortedNodes(items);
+        boolean hasMega = json.get("megaColumns") != null
+                && json.get("megaColumns").isArray()
+                && !json.get("megaColumns").isEmpty();
+        for (JsonNode item : sortedItems) {
             if (!isEnabled(item)) {
                 continue;
             }
@@ -297,7 +589,7 @@ public class SiteConfigService {
             JsonNode children = item.get("children");
             List<Map<String, Object>> childViews = new ArrayList<>();
             if (children != null && children.isArray()) {
-                for (JsonNode child : children) {
+                for (JsonNode child : sortedNodes(children)) {
                     if (!isEnabled(child)) {
                         continue;
                     }
@@ -308,6 +600,13 @@ public class SiteConfigService {
                 }
             }
             entry.put("children", childViews);
+            String label = text(item, "label");
+            boolean isMegaTrigger = hasMega && (label.contains("数字供应链") || label.contains("产品"));
+            if (isMegaTrigger && "".equals(entry.get("path")) && entry.get("url") == null
+                    && !"CONSULT".equals(entry.get("linkType"))) {
+                entry.put("path", "/products");
+                entry.put("linkType", "MEGA");
+            }
             if ("".equals(entry.get("path")) && entry.get("url") == null
                     && !"CONSULT".equals(entry.get("linkType")) && childViews.isEmpty()) {
                 continue;
@@ -315,6 +614,18 @@ public class SiteConfigService {
             result.add(entry);
         }
         return result;
+    }
+
+    private List<JsonNode> sortedNodes(JsonNode array) {
+        List<JsonNode> list = new ArrayList<>();
+        for (JsonNode n : array) {
+            list.add(n);
+        }
+        list.sort(Comparator.comparingInt((JsonNode n) ->
+                        n != null && n.get("sortOrder") != null && n.get("sortOrder").isNumber()
+                                ? n.get("sortOrder").asInt() : 100)
+                .thenComparing(n -> text(n, "key")));
+        return list;
     }
 
     private Map<String, Object> navEntry(JsonNode item, boolean formEnabled) {
@@ -344,7 +655,7 @@ public class SiteConfigService {
                 List<Map<String, Object>> groupLinks = new ArrayList<>();
                 JsonNode linksJson = group.get("links");
                 if (linksJson != null && linksJson.isArray()) {
-                    for (JsonNode item : linksJson) {
+                    for (JsonNode item : sortedNodes(linksJson)) {
                         if (!isEnabled(item)) {
                             continue;
                         }
@@ -391,6 +702,7 @@ public class SiteConfigService {
         for (JsonNode col : cols) {
             Map<String, Object> colMap = new LinkedHashMap<>();
             colMap.put("title", text(col, "title"));
+            colMap.put("url", text(col, "url"));
             List<Map<String, Object>> itemsList = new ArrayList<>();
             JsonNode items = col.get("items");
             if (items != null && items.isArray()) {

@@ -17,6 +17,8 @@ const props = withDefaults(
     modelValue: LinkValue | null
     allowNone?: boolean
     allowConsult?: boolean
+    allowedTypes?: string[]
+    allowedPages?: string[]
     placeholder?: string
   }>(),
   { allowNone: true, allowConsult: false, placeholder: '选择链接' },
@@ -24,63 +26,84 @@ const props = withDefaults(
 
 const emit = defineEmits<{ 'update:modelValue': [value: LinkValue | null] }>()
 
-const PAGES = [
+const ALL_PAGES = [
   { value: 'HOME', label: '首页' },
+  { value: 'SERVICE_SUPPLY_CHAIN', label: '数字供应链：打造数字供应链体系' },
+  { value: 'SERVICE_TOP_DESIGN', label: '数字供应链：顶层方案设计' },
+  { value: 'SERVICE_PAPERLESS', label: '数字供应链：端到端落地实施' },
+  { value: 'SERVICE_VISUAL', label: '数字供应链：全链路可视化协同服务' },
+  { value: 'SERVICE_IOT_SENSING', label: '数字供应链：多源物联感知' },
+  { value: 'SERVICE_IN_TRANSIT', label: '数字供应链：在途可视化跟踪' },
+  { value: 'SERVICE_DIGITIZATION', label: '数字供应链：企业级数智化经营底座' },
+  { value: 'SERVICE_ENERGY', label: '数字供应链：设备运行与能耗监测' },
+  { value: 'SERVICE_DATA_DECISION', label: '数字供应链：经营数据化决策' },
   { value: 'PRODUCTS', label: '产品列表' },
-  { value: 'SOLUTIONS', label: '解决方案列表' },
   { value: 'CASES', label: '客户案例列表' },
-  { value: 'NEWS', label: '新闻列表' },
+  { value: 'NEWS', label: '新闻中心' },
   { value: 'ABOUT', label: '关于我们' },
   { value: 'CONTACT', label: '联系我们' },
   { value: 'PRIVACY', label: '隐私说明' },
 ]
 
+const pages = computed(() => {
+  if (props.allowedPages && props.allowedPages.length > 0) {
+    return ALL_PAGES.filter((p) => props.allowedPages!.includes(p.value))
+  }
+  return ALL_PAGES
+})
+
 const ANCHORS = [
-  { value: 'metrics', label: '企业指标' },
-  { value: 'services', label: '产品与解决方案' },
+  { value: 'services', label: '核心产品与服务' },
   { value: 'cases', label: '客户案例' },
-  { value: 'customers', label: '客户标识' },
-  { value: 'news', label: '新闻动态' },
-  { value: 'consultation', label: '咨询区' },
+  { value: 'customers', label: '合作客户' },
+  { value: 'news', label: '新闻中心' },
 ]
 
-const CONTENT_TYPES = computed(() => [
+const CONTENT_TYPES = [
   { value: 'PRODUCT', label: '产品' },
-  { value: 'SOLUTION', label: '解决方案' },
   { value: 'CASE', label: '客户案例' },
   { value: 'NEWS', label: '新闻' },
-])
+]
 
 const CONSULT_CONTENT_TYPES = [
-  { value: '', label: '通用咨询（不限内容）' },
+  { value: '', label: '通用咨询' },
   { value: 'PRODUCT', label: '关联具体产品' },
-  { value: 'SOLUTION', label: '关联解决方案' },
   { value: 'CASE', label: '关联客户案例' },
 ]
 
 const typeOptions = computed(() => {
   const base = [
+    { value: 'NONE', label: '无链接' },
     { value: 'PAGE', label: '站内页面' },
     { value: 'CONTENT', label: '内容详情' },
     { value: 'EXTERNAL', label: '外部链接' },
     { value: 'ANCHOR', label: '首页锚点' },
+    { value: 'CONSULT', label: '咨询动作' },
   ]
-  if (props.allowConsult) base.push({ value: 'CONSULT', label: '咨询动作' })
-  if (props.allowNone) base.unshift({ value: 'NONE', label: '无链接' })
-  return base
+  if (props.allowedTypes && props.allowedTypes.length > 0) {
+    return base.filter((item) => props.allowedTypes!.includes(item.value))
+  }
+  return base.filter((item) => {
+    if (item.value === 'NONE' && !props.allowNone) return false
+    if (item.value === 'CONSULT' && !props.allowConsult) return false
+    return true
+  })
 })
 
 const type = computed({
-  get: () => props.modelValue?.type ?? (props.allowNone ? 'NONE' : 'PAGE'),
+  get: () => props.modelValue?.type ?? typeOptions.value[0]?.value ?? 'PAGE',
   set: (value: string) => {
     if (value === 'NONE') {
       update({ type: 'NONE' })
     } else if (value === 'PAGE') {
-      update({ type: 'PAGE', pageCode: props.modelValue?.pageCode ?? 'HOME' })
+      const defaultPage = pages.value[0]?.value ?? 'HOME'
+      const curPage = props.modelValue?.pageCode
+      const validPage = curPage && pages.value.some((p) => p.value === curPage) ? curPage : defaultPage
+      update({ type: 'PAGE', pageCode: validPage })
     } else if (value === 'CONTENT') {
-      update({ type: 'CONTENT', contentType: CONTENT_TYPES.value[0].value, contentId: '' })
+      update({ type: 'CONTENT', contentType: CONTENT_TYPES[0]!.value, contentId: '' })
     } else if (value === 'EXTERNAL') {
-      update({ type: 'EXTERNAL', url: props.modelValue?.url ?? '', newWindow: false })
+      update({ type: 'EXTERNAL', url: props.modelValue?.url ?? '', newWindow: true })
     } else if (value === 'ANCHOR') {
       update({ type: 'ANCHOR', anchorCode: 'services' })
     } else if (value === 'CONSULT') {
@@ -91,30 +114,46 @@ const type = computed({
 
 const contents = ref<ContentView[]>([])
 const loading = ref(false)
+let searchSeq = 0
 
-async function loadContents(contentType: string) {
+async function loadContents(contentType: string, keyword = '') {
   if (!contentType) {
     contents.value = []
     return
   }
+  const seq = ++searchSeq
   loading.value = true
   try {
-    const data = await listContents({ contentType, publicationStatus: 'PUBLISHED', page: 1, pageSize: 50 })
+    const data = await listContents({
+      contentType,
+      publicationStatus: 'PUBLISHED',
+      keyword: keyword.trim() || undefined,
+      page: 1,
+      pageSize: 30,
+    })
+    if (seq !== searchSeq) return
     const list = [...data.items]
     const currentId = props.modelValue?.contentId ? String(props.modelValue.contentId) : ''
-    if (currentId && !list.some((item) => String(item.id) === currentId)) {
+    if (!keyword.trim() && currentId && !list.some((item) => String(item.id) === currentId)) {
       try {
         const extra = await getContent(currentId)
-        if (extra?.content) list.unshift(extra.content)
+        if (seq === searchSeq && extra?.content) list.unshift(extra.content)
       } catch {
-        // ignore
+        // ignore missing item
       }
     }
     contents.value = list
   } catch {
-    contents.value = []
+    if (seq === searchSeq) contents.value = []
   } finally {
-    loading.value = false
+    if (seq === searchSeq) loading.value = false
+  }
+}
+
+function remoteSearch(query: string) {
+  const ct = props.modelValue?.contentType
+  if (ct) {
+    void loadContents(ct, query)
   }
 }
 
@@ -122,7 +161,7 @@ watch(
   () => [props.modelValue?.type, props.modelValue?.contentType],
   ([currentType, contentType]) => {
     if (currentType === 'CONTENT' || currentType === 'CONSULT') {
-      if (contentType) loadContents(String(contentType))
+      if (contentType) void loadContents(String(contentType))
       else contents.value = []
     }
   },
@@ -134,7 +173,7 @@ function update(next: LinkValue | null) {
 }
 
 function patch(partial: Partial<LinkValue>) {
-  update({ ...(props.modelValue ?? { type: 'NONE' }), ...partial } as LinkValue)
+  update({ ...(props.modelValue ?? { type: typeOptions.value[0]?.value ?? 'NONE' }), ...partial } as LinkValue)
 }
 </script>
 
@@ -151,7 +190,7 @@ function patch(partial: Partial<LinkValue>) {
         style="width: 180px"
         @update:model-value="(v: string) => patch({ pageCode: v })"
       >
-        <el-option v-for="item in PAGES" :key="item.value" :label="item.label" :value="item.value" />
+        <el-option v-for="item in pages" :key="item.value" :label="item.label" :value="item.value" />
       </el-select>
     </template>
 
@@ -167,8 +206,11 @@ function patch(partial: Partial<LinkValue>) {
         :model-value="modelValue?.contentId != null ? String(modelValue.contentId) : ''"
         :loading="loading"
         filterable
-        placeholder="选择已发布内容"
-        style="width: 220px"
+        remote
+        reserve-keyword
+        :remote-method="remoteSearch"
+        placeholder="输入标题搜索已发布内容"
+        style="width: 240px"
         @update:model-value="(v: string) => patch({ contentId: v })"
       >
         <el-option v-for="item in contents" :key="item.id" :label="item.title" :value="String(item.id)" />
@@ -204,7 +246,7 @@ function patch(partial: Partial<LinkValue>) {
     <template v-else-if="type === 'CONSULT'">
       <el-select
         :model-value="modelValue?.contentType ?? ''"
-        placeholder="关联咨询来源（可选）"
+        placeholder="关联咨询来源"
         style="width: 170px"
         @update:model-value="(v: string) => patch({ contentType: v || undefined, contentId: undefined })"
       >
@@ -215,8 +257,11 @@ function patch(partial: Partial<LinkValue>) {
         :model-value="modelValue?.contentId != null ? String(modelValue.contentId) : ''"
         :loading="loading"
         filterable
-        placeholder="选择关联的已发布内容"
-        style="width: 210px"
+        remote
+        reserve-keyword
+        :remote-method="remoteSearch"
+        placeholder="输入标题搜索已发布内容"
+        style="width: 220px"
         @update:model-value="(v: string) => patch({ contentId: v || undefined })"
       >
         <el-option v-for="item in contents" :key="item.id" :label="item.title" :value="String(item.id)" />

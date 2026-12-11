@@ -1,7 +1,18 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getContent, listContents, type ContentView } from '@/api/content'
+
+const router = useRouter()
+
+const TYPE_SLUG_MAP: Record<string, string> = {
+  PRODUCT: 'products',
+  SOLUTION: 'solutions',
+  CASE: 'cases',
+  NEWS: 'news',
+  CUSTOMER: 'customers',
+}
 
 const props = withDefaults(
   defineProps<{
@@ -13,6 +24,23 @@ const props = withDefaults(
   }>(),
   { max: 6 },
 )
+
+const typeSlug = computed(() => TYPE_SLUG_MAP[props.contentType] || '')
+
+function goEditItem(id: number) {
+  if (!typeSlug.value) return
+  void router.push(`/contents/${typeSlug.value}/${encodeURIComponent(String(id))}/edit`)
+}
+
+function goCreate() {
+  if (!typeSlug.value) return
+  void router.push(`/contents/${typeSlug.value}/create`)
+}
+
+function goList() {
+  if (!typeSlug.value) return
+  void router.push(`/contents/${typeSlug.value}`)
+}
 
 const emit = defineEmits<{ 'update:modelValue': [value: number[]] }>()
 
@@ -84,8 +112,7 @@ async function ensureTitles() {
   }
 }
 
-watch(() => props.modelValue, ensureTitles, { immediate: true })
-onMounted(ensureTitles)
+watch(() => [props.modelValue, props.contentType], ensureTitles, { immediate: true })
 
 function toggle(id: number) {
   const index = selected.value.indexOf(id)
@@ -131,6 +158,7 @@ function labelOf(id: number) {
       <li v-for="(id, index) in modelValue" :key="id" class="chosen__item">
         <span class="chosen__title">{{ labelOf(id) }}</span>
         <span class="chosen__actions">
+          <el-button v-if="typeSlug" link type="primary" @click="goEditItem(id)">编辑</el-button>
           <el-button link :disabled="index === 0" @click="move(index, -1)">上移</el-button>
           <el-button link :disabled="index === modelValue.length - 1" @click="move(index, 1)">下移</el-button>
           <el-button link type="danger" @click="remove(index)">移除</el-button>
@@ -138,11 +166,15 @@ function labelOf(id: number) {
       </li>
     </ul>
     <p v-else class="empty">尚未选择，前台该区块会隐藏</p>
-    <el-button size="small" @click="open = true">选择已发布内容</el-button>
+    <div class="picker__bar">
+      <el-button size="small" @click="open = true">选择已发布内容</el-button>
+      <el-button v-if="typeSlug" size="small" link type="primary" @click="goCreate">+ 去新建</el-button>
+      <el-button v-if="typeSlug" size="small" link @click="goList">管理内容库</el-button>
+    </div>
 
     <el-dialog v-model="open" title="选择内容" width="760px" top="8vh">
       <div class="toolbar">
-        <el-input v-model="keyword" placeholder="按标题搜索" clearable style="width: 240px" @keyup.enter="load" />
+        <el-input v-model="keyword" placeholder="按标题搜索" clearable style="width: 240px" @keyup.enter="page = 1; load()" />
         <el-button @click="page = 1; load()">查询</el-button>
         <span class="count">已选 {{ selected.length }} / {{ max }}</span>
       </div>
@@ -212,6 +244,13 @@ function labelOf(id: number) {
   margin: 0 0 10px;
   font-size: 12px;
   color: var(--a-text-muted);
+}
+
+.picker__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .toolbar {

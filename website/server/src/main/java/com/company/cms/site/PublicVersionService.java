@@ -222,7 +222,7 @@ public class PublicVersionService {
     private static String shortHash(String input) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(input.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest, 0, 4);
+            return HexFormat.of().formatHex(digest, 0, 8);
         } catch (NoSuchAlgorithmException ex) {
             throw new IllegalStateException("SHA-256 unavailable", ex);
         }
@@ -259,7 +259,11 @@ public class PublicVersionService {
                 """
                 SELECT content_type, COUNT(*) AS cnt, COALESCE(SUM(published_version), 0) AS sum_ver,
                        MAX(published_at) AS max_pub,
-                       GROUP_CONCAT(CONCAT(id, ':', COALESCE(published_version, 0)) ORDER BY id SEPARATOR ',') AS digest
+                       CONCAT(
+                           COALESCE(BIT_XOR(CAST(CONV(SUBSTR(MD5(CONCAT(id, ':', COALESCE(published_version, 0), ':', COALESCE(published_sort_order, 0))), 1, 16), 16, 10) AS UNSIGNED)), 0),
+                           '-',
+                           COALESCE(SUM(CRC32(CONCAT(id, ':', COALESCE(published_version, 0), ':', COALESCE(published_sort_order, 0)))), 0)
+                       ) AS digest
                   FROM cms_content
                  WHERE publication_status = 'PUBLISHED' AND deleted = 0
                  GROUP BY content_type
@@ -282,7 +286,11 @@ public class PublicVersionService {
                 """
                 SELECT category_type, COUNT(*) AS cnt, COALESCE(SUM(published_version), 0) AS sum_ver,
                        MAX(published_at) AS max_pub,
-                       GROUP_CONCAT(CONCAT(id, ':', COALESCE(published_version, 0)) ORDER BY id SEPARATOR ',') AS digest
+                       CONCAT(
+                           COALESCE(BIT_XOR(CAST(CONV(SUBSTR(MD5(CONCAT(id, ':', COALESCE(published_version, 0), ':', COALESCE(published_sort_order, 0))), 1, 16), 16, 10) AS UNSIGNED)), 0),
+                           '-',
+                           COALESCE(SUM(CRC32(CONCAT(id, ':', COALESCE(published_version, 0), ':', COALESCE(published_sort_order, 0)))), 0)
+                       ) AS digest
                   FROM cms_category
                  WHERE publication_status = 'PUBLISHED' AND deleted = 0
                  GROUP BY category_type

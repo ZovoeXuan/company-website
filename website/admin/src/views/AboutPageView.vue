@@ -1,435 +1,729 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import RichMediaEditor from '@/components/RichMediaEditor.vue'
 import ConfigPanel from '@/components/ConfigPanel.vue'
+import IconPickerSelect, { type IconOption } from '@/components/IconPickerSelect.vue'
 import MediaPicker from '@/components/MediaPicker.vue'
+import PageRelationBar from '@/components/PageRelationBar.vue'
+import { listContents, type ContentView, type MediaItem } from '@/api/content'
 import { useConfig } from '@/composables/useConfig'
-import { ApiError, upload } from '@/api/http'
-import type { MediaItem } from '@/api/content'
+import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
+import { adminMediaPreviewUrl, isVideoMediaUrl, pickedMediaPublicUrl } from '@/utils/format'
 
 interface Milestone {
   year: string
   title: string
   description: string
+  sortOrder: number
 }
 
 interface Qualification {
   name: string
   description: string
-  mediaId?: string | number | null
-  imageUrl?: string
+  mediaId: number | null
 }
 
-interface ValueItemForm {
+interface CertificateItem {
+  category: string
   title: string
-  linesText: string
+  code: string
+  mediaId: number | null
 }
 
-interface OfficeItemForm {
+interface OfficeItem {
   city: string
   phone: string
   address: string
-  image?: string
-  mapX?: number
-  mapY?: number
+  image: string
+  workplaceImage: string
+  mapX: number
+  mapY: number
+  landmark: string
+  riverLabel: string
+  roadsText: string
 }
 
-interface TeamMemberForm {
-  name: string
-  role: string
-  avatar?: string
-  bioText: string
-}
-
-interface ResourceItemForm {
-  category: string
+interface WelfareFormItem {
+  key: string
   title: string
-  logoText: string
-  logoColor: string
-  url: string
-  isVideo: boolean
+  iconImage: string
 }
 
-interface StoryItemForm {
-  quote: string
-  author: string
-  company: string
-  logoText: string
-  videoUrl: string
+interface JobOpeningFormItem {
+  key: string
+  title: string
+  location: string
+  icon: string
+  iconImage: string
+  dutiesText: string
+  requirementsText: string
 }
 
+const WELFARE_ICON_PICKER_OPTIONS: IconOption[] = [
+  {
+    key: 'salary',
+    label: '薪酬礼包',
+    group: '内置福利图标',
+    viewBox: '0 0 64 64',
+    rawSvgInner:
+      '<rect x="8" y="16" width="48" height="34" rx="6" fill="#eff6ff" stroke="#334155" stroke-width="2.4" /><path d="M20 16V12C20 9.8 21.8 8 24 8H40C42.2 8 44 9.8 44 12V16" stroke="#334155" stroke-width="2.4" /><circle cx="32" cy="33" r="10" fill="#2563eb" /><path d="M28.5 29.5L32 33L35.5 29.5M28 33.5H36M28 36.8H36M32 33V39.5" stroke="#ffffff" stroke-width="2" stroke-linecap="round" />',
+  },
+  {
+    key: 'leave',
+    label: '带薪年假',
+    group: '内置福利图标',
+    viewBox: '0 0 64 64',
+    rawSvgInner:
+      '<rect x="10" y="14" width="44" height="40" rx="6" fill="#eff6ff" stroke="#334155" stroke-width="2.4" /><line x1="10" y1="25" x2="54" y2="25" stroke="#334155" stroke-width="2.4" /><line x1="22" y1="9" x2="22" y2="18" stroke="#2563eb" stroke-width="3" stroke-linecap="round" /><line x1="42" y1="9" x2="42" y2="18" stroke="#2563eb" stroke-width="3" stroke-linecap="round" /><path d="M24 39L29.5 44.5L41 33" stroke="#2563eb" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />',
+  },
+  {
+    key: 'overtime',
+    label: '加班关怀',
+    group: '内置福利图标',
+    viewBox: '0 0 64 64',
+    rawSvgInner:
+      '<path d="M14 26H44V40C44 47.7 37.7 54 30 54H28C20.3 54 14 47.7 14 40V26Z" fill="#eff6ff" stroke="#334155" stroke-width="2.4" /><path d="M44 30H49C52.3 30 55 32.7 55 36C55 39.3 52.3 42 49 42H44" stroke="#2563eb" stroke-width="2.6" /><path d="M23 18C23 15 25 13 25 10M31 18C31 15 33 13 33 10M39 18C39 15 41 13 41 10" stroke="#2563eb" stroke-width="2.4" stroke-linecap="round" /><circle cx="29" cy="39" r="5" fill="#2563eb" />',
+  },
+  {
+    key: 'teambuild',
+    label: '团建活动',
+    group: '内置福利图标',
+    viewBox: '0 0 64 64',
+    rawSvgInner:
+      '<circle cx="32" cy="21" r="7" fill="#2563eb" /><circle cx="17" cy="25" r="5.5" fill="#cbd5e1" stroke="#334155" stroke-width="2.2" /><circle cx="47" cy="25" r="5.5" fill="#cbd5e1" stroke="#334155" stroke-width="2.2" /><path d="M20 48C20 40.8 25.4 35 32 35C38.6 35 44 40.8 44 48" fill="#eff6ff" stroke="#2563eb" stroke-width="2.6" stroke-linecap="round" /><path d="M8 48C8 42.8 11.8 38.5 16.8 38M56 48C56 42.8 52.2 38.5 47.2 38" stroke="#334155" stroke-width="2.4" stroke-linecap="round" />',
+  },
+  {
+    key: 'festival',
+    label: '节日礼盒',
+    group: '内置福利图标',
+    viewBox: '0 0 64 64',
+    rawSvgInner:
+      '<rect x="12" y="28" width="40" height="26" rx="4" fill="#eff6ff" stroke="#334155" stroke-width="2.4" /><rect x="9" y="20" width="46" height="9" rx="3" fill="#ffffff" stroke="#334155" stroke-width="2.4" /><rect x="29" y="20" width="6" height="34" fill="#2563eb" /><path d="M32 20C26 20 21 16.5 21 13C21 10.2 23.5 8.5 26.2 9.5C28.8 10.5 31 15 32 20Z" fill="#2563eb" /><path d="M32 20C38 20 43 16.5 43 13C43 10.2 40.5 8.5 37.8 9.5C35.2 10.5 33 15 32 20Z" fill="#2563eb" />',
+  },
+  {
+    key: 'checkup',
+    label: '健康体检',
+    group: '内置福利图标',
+    viewBox: '0 0 64 64',
+    rawSvgInner:
+      '<path d="M32 53C32 53 11 40.2 11 24.5C11 17.6 16.4 12 23 12C27 12 30.4 14.1 32 17.2C33.6 14.1 37 12 41 12C47.6 12 53 17.6 53 24.5C53 40.2 32 53 32 53Z" fill="#eff6ff" stroke="#334155" stroke-width="2.4" /><path d="M19 30H26L29.5 22L34.5 37L38 30H45" stroke="#2563eb" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" />',
+  },
+  {
+    key: 'bonus',
+    label: '绩效奖金',
+    group: '扩展福利图标',
+    viewBox: '0 0 24 24',
+    paths: ['M6 9H4.5a2.5 2.5 0 0 1 0-5H6', 'M18 9h1.5a2.5 2.5 0 0 0 0-5H18', 'M4 22h16', 'M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22', 'M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22', 'M18 2H6v7a6 6 0 0 0 12 0V2Z'],
+  },
+  {
+    key: 'training',
+    label: '培训成长',
+    group: '扩展福利图标',
+    viewBox: '0 0 24 24',
+    paths: ['M22 10v6M2 10l10-5 10 5-10 5z', 'M6 12v5c3 3 9 3 12 0v-5'],
+  },
+  {
+    key: 'meal',
+    label: '餐补津贴',
+    group: '扩展福利图标',
+    viewBox: '0 0 24 24',
+    paths: ['M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2', 'M7 2v20', 'M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7'],
+  },
+  {
+    key: 'housing',
+    label: '住房补贴',
+    group: '扩展福利图标',
+    viewBox: '0 0 24 24',
+    paths: ['M3 10.5L12 3l9 7.5', 'M5 9.5V21h14V9.5', 'M9 21v-6h6v6'],
+  },
+  {
+    key: 'transport',
+    label: '交通补贴',
+    group: '扩展福利图标',
+    viewBox: '0 0 24 24',
+    paths: ['M5 11l1.5-4.5A2 2 0 0 1 8.4 5h7.2a2 2 0 0 1 1.9 1.5L19 11', 'M3 11h18v6a1 1 0 0 1-1 1h-1v2h-2v-2H7v2H5v-2H4a1 1 0 0 1-1-1v-6Z', 'M7 14h.01M17 14h.01'],
+  },
+  {
+    key: 'stock',
+    label: '期权激励',
+    group: '扩展福利图标',
+    viewBox: '0 0 24 24',
+    paths: ['M3 3v18h18', 'M7 15l4-4 3 3 6-7', 'M16 7h4v4'],
+  },
+]
+
+const JOB_ICON_PICKER_OPTIONS: IconOption[] = [
+  {
+    key: 'default',
+    label: '通用岗位',
+    group: '职位图标',
+    viewBox: '0 0 24 24',
+    paths: ['M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z', 'M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2'],
+  },
+  {
+    key: 'backend',
+    label: '后端研发',
+    group: '职位图标',
+    viewBox: '0 0 24 24',
+    paths: ['M4 4h16v6H4z', 'M4 14h16v6H4z', 'M8 7h.01M8 17h.01'],
+  },
+  {
+    key: 'frontend',
+    label: '前端架构',
+    group: '职位图标',
+    viewBox: '0 0 24 24',
+    paths: ['M3 4h18v12H3z', 'M8 20h8M12 16v4', 'M9 9l-2 2 2 2M15 9l2 2-2 2'],
+  },
+  {
+    key: 'iot',
+    label: '物联网/硬件',
+    group: '职位图标',
+    viewBox: '0 0 24 24',
+    paths: ['M7 7h10v10H7z', 'M10 10h4v4h-4z', 'M9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4'],
+  },
+  {
+    key: 'ai',
+    label: 'AI算法',
+    group: '职位图标',
+    viewBox: '0 0 24 24',
+    paths: ['M12 2a4 4 0 0 1 4 4v2a4 4 0 0 1-8 0V6a4 4 0 0 1 4-4Z', 'M6 12h12', 'M8 16l-2 5M16 16l2 5M12 12v9'],
+  },
+  {
+    key: 'product',
+    label: '产品经理',
+    group: '职位图标',
+    viewBox: '0 0 24 24',
+    paths: ['M12 2l9 5-9 5-9-5 9-5Z', 'M3 12l9 5 9-5', 'M3 17l9 5 9-5'],
+  },
+  {
+    key: 'solution',
+    label: '方案顾问',
+    group: '职位图标',
+    viewBox: '0 0 24 24',
+    paths: ['M12 3a6 6 0 0 0-3 11.2V17h6v-2.8A6 6 0 0 0 12 3Z', 'M9 21h6'],
+  },
+  {
+    key: 'ops',
+    label: '运营管理',
+    group: '职位图标',
+    viewBox: '0 0 24 24',
+    paths: ['M3 3v18h18', 'M7 16v-5M12 16V8M17 16v-3'],
+  },
+]
+
+const VALID_TABS = ['basic', 'milestones', 'qualifications', 'offices', 'news', 'recruit']
+const LEGACY_TAB_MAP: Record<string, string> = {
+  intro: 'basic',
+  careers: 'recruit',
+}
 const route = useRoute()
 const router = useRouter()
-const activeTab = ref('intro')
+
+function normalizeTabParam(raw: unknown): string {
+  const s = typeof raw === 'string' ? raw.trim() : ''
+  const mapped = LEGACY_TAB_MAP[s] || s
+  return VALID_TABS.includes(mapped) ? mapped : 'basic'
+}
+
+const activeTab = ref(normalizeTabParam(route.query.tab))
+const bodyCollapse = ref<string[]>([])
+const isDirty = ref(false)
+let suppressDirty = false
+const linkedNews = ref<ContentView[]>([])
+const loadingNews = ref(false)
 
 watch(
   () => route.query.tab,
-  (t) => {
-    if (t && typeof t === 'string' && ['intro', 'team', 'resources', 'join', 'milestones'].includes(t)) {
-      activeTab.value = t
+  (tab) => {
+    const target = normalizeTabParam(tab)
+    if (target !== activeTab.value) {
+      activeTab.value = target
     }
   },
-  { immediate: true },
 )
 
-function onTabChange(tabPane: any) {
-  const name = typeof tabPane === 'string' ? tabPane : tabPane?.props?.name || tabPane?.name
-  if (name) {
-    router.replace({ query: { ...route.query, tab: name } }).catch(() => {})
+function onTabChange(name: unknown) {
+  const target = normalizeTabParam(name)
+  if (route.query.tab !== target) {
+    void router.replace({ query: { ...route.query, tab: target } })
   }
 }
 
-const avatarFileInput = ref<HTMLInputElement>()
-const uploadingMemberIdx = ref<number | null>(null)
-const uploadingAvatar = ref(false)
-
-function triggerUploadAvatar(index: number) {
-  uploadingMemberIdx.value = index
-  avatarFileInput.value?.click()
-}
-
-async function onAvatarFileSelected(e: Event) {
-  const input = e.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (!file) return
-  uploadingAvatar.value = true
-  try {
-    const formData = new FormData()
-    formData.append('file', file)
-    const res = await upload<{ id: number; url?: string }>('/api/admin/media', formData)
-    const avatarUrl = res.url || `/api/public/media/${res.id}`
-    if (uploadingMemberIdx.value !== null && form.teamMembers[uploadingMemberIdx.value]) {
-      form.teamMembers[uploadingMemberIdx.value].avatar = avatarUrl
-      ElMessage.success('高管头像上传成功')
-    }
-  } catch (err: any) {
-    ElMessage.error(err instanceof ApiError ? err.message : '头像上传失败，请重试')
-  } finally {
-    uploadingAvatar.value = false
-    uploadingMemberIdx.value = null
-    input.value = ''
-  }
-}
-
-function moveMember(index: number, step: number) {
-  const target = index + step
-  if (target < 0 || target >= form.teamMembers.length) return
-  const item = form.teamMembers.splice(index, 1)[0]
-  form.teamMembers.splice(target, 0, item)
-}
-
-function addTeamMember() {
-  form.teamMembers.push({
-    name: '',
-    role: '',
-    avatar: '',
-    bioText: '',
-  })
-}
-
-const previewMember = ref<TeamMemberForm | null>(null)
-const previewModalOpen = computed({
-  get: () => previewMember.value !== null,
-  set: (v) => {
-    if (!v) previewMember.value = null
-  },
+const liveAboutPreviewPath = computed(() => {
+  if (activeTab.value === 'news') return '/about?activeIndex=2'
+  if (activeTab.value === 'recruit') return '/about?activeIndex=3'
+  return '/about'
 })
 
-function resolveAvatar(url?: string): string {
-  if (!url) return ''
-  if (url.startsWith('/team/')) {
-    const base = import.meta.env.BASE_URL || '/admin/'
-    return `${base.replace(/\/$/, '')}${url}`
+async function loadLinkedNews() {
+  loadingNews.value = true
+  try {
+    const res = await listContents({ contentType: 'NEWS', page: 1, pageSize: 6 })
+    linkedNews.value = res.items
+  } catch {
+    linkedNews.value = []
+  } finally {
+    loadingNews.value = false
   }
-  return url
 }
 
-const mediaPickerOpen = ref(false)
-const mediaPickerKind = ref<'IMAGE' | 'VIDEO' | 'ALL'>('IMAGE')
-const mediaPickerTarget = ref<string>('')
-
-function openMediaPicker(target: string, kind: 'IMAGE' | 'VIDEO' | 'ALL' = 'IMAGE') {
-  mediaPickerTarget.value = target
-  mediaPickerKind.value = kind
-  mediaPickerOpen.value = true
-}
-
-function onMediaPicked(item: MediaItem) {
-  if (mediaPickerTarget.value === 'aboutHeroImg') {
-    form.heroBgImage = item.url
-  } else if (mediaPickerTarget.value === 'aboutHeroVid') {
-    form.heroBgVideo = item.url
-  } else if (mediaPickerTarget.value === 'aboutIntroImg') {
-    form.introImage = item.url
-  } else if (mediaPickerTarget.value.startsWith('qual-img-')) {
-    const idx = Number(mediaPickerTarget.value.replace('qual-img-', ''))
-    if (form.qualifications[idx]) {
-      form.qualifications[idx].imageUrl = item.url
-      form.qualifications[idx].mediaId = item.id
-    }
-  }
-  mediaPickerOpen.value = false
-}
+useUnsavedGuard(isDirty)
 
 const { view, loading, saving, publishing, loadError, load, save, publish } =
   useConfig<Record<string, any>>('ABOUT')
 
 const form = reactive({
-  heroTitle: '',
-  heroSubtitle: '',
-  heroEyebrow: '',
-  heroBgType: 'default' as 'default' | 'image' | 'video',
-  heroBgImage: '',
-  heroBgVideo: '',
-  showHeroLogoMark: false,
-  showIntro: true,
-  showIntroImage: false,
-  introImageMode: 'none' as 'none' | 'image' | 'radar',
-  showCeoLetter: false,
-  showQualifications: true,
-  showMilestones: true,
-  showOffices: true,
-  introTitle: '关于我们',
+  title: '关于我们',
+  heroTitle: '前沿科技与产业深度融合 为企业打造数字化供应链生态',
+  tabLabel1: '公司概况',
+  tabLabel2: '新闻资讯',
+  tabLabel3: '招贤纳士',
+  coverMediaId: null as number | null,
+  introImage: '/images/hm2-slide-3.jpg',
   intro: '',
-  introImage: '',
-  ceoQuote: '',
-  ceoTitle: '',
-  ceoSignature: '',
-  ceoButtonText: '展开全部',
-  ceoExcerptText: '',
-  ceoFullText: '',
-  teamTitle: '管理团队',
-  teamMembers: [] as TeamMemberForm[],
-  resourcesTitle: '资料库',
-  resources: [] as ResourceItemForm[],
-  customerStories: [] as StoryItemForm[],
-  mission: '',
   vision: '',
-  values: [] as ValueItemForm[],
-  joinTitle: '期待您的加入',
-  joinButtonText: '查看职位',
-  joinUrl: '',
+  mission: '',
+  valuesText: '',
+  bodyHtml: '',
+  seoTitle: '',
+  seoDescription: '',
+  milestonesImage: '',
   milestones: [] as Milestone[],
-  offices: [] as OfficeItemForm[],
   qualifications: [] as Qualification[],
+  certificates: [] as CertificateItem[],
+  offices: [] as OfficeItem[],
+  hrEmail: 'hr@xinlian-tech.com',
+  welfareTitle: '薪酬与福利 极具竞争力',
+  welfareSubtitle: '优厚的薪酬与福利，是你追梦路上的坚强后盾，为你扫除后顾之忧。',
+  recruitSloganTitle: '无限可能 等你探索',
+  recruitSloganSubtitle: '在这里，与优秀团队携手重塑产业物联网与数字供应链未来',
+  welfareItems: [] as WelfareFormItem[],
+  jobOpenings: [] as JobOpeningFormItem[],
 })
 
-function fill() {
+const mediaPickerOpen = ref(false)
+const mediaPickerTarget = ref<string>('cover')
+const mediaPickerKind = ref<'IMAGE' | 'VIDEO' | 'ALL'>('ALL')
+let richMediaCallback: ((media: MediaItem) => void) | null = null
+
+watch(
+  form,
+  () => {
+    if (!suppressDirty) isDirty.value = true
+  },
+  { deep: true },
+)
+
+async function fill() {
   const draft = view.value?.draft
   if (!draft) return
-  form.heroTitle = draft.heroTitle ?? ''
-  form.heroSubtitle = draft.heroSubtitle ?? ''
-  form.heroEyebrow = draft.heroEyebrow ?? ''
-  form.heroBgType = draft.heroBgType ?? 'default'
-  form.heroBgImage = draft.heroBgImage ?? ''
-  form.heroBgVideo = draft.heroBgVideo ?? ''
-  form.showHeroLogoMark = draft.showHeroLogoMark === true
-  form.showIntro = draft.showIntro !== false
-  const hasImg = Boolean(draft.introImage)
-  form.showIntroImage = draft.showIntroImage === true || (draft.showIntroImage === undefined ? hasImg : false)
-  form.introImageMode = (draft.introImageMode ?? (hasImg ? 'image' : 'none')) as any
-  form.showCeoLetter = draft.showCeoLetter === true || Boolean(draft.ceoLetter?.title)
-  form.showQualifications = draft.showQualifications !== false
-  form.showMilestones = draft.showMilestones !== false
-  form.showOffices = draft.showOffices !== false
-  form.introTitle = draft.introTitle ?? '关于我们'
+  suppressDirty = true
+  form.title = draft.title ?? '关于我们'
+  form.heroTitle =
+    draft.heroTitle ?? draft.title ?? '前沿科技与产业深度融合 为企业打造数字化供应链生态'
+  const tLabels = Array.isArray(draft.tabLabels) ? draft.tabLabels : []
+  form.tabLabel1 = String(tLabels[0] || '').trim() || '公司概况'
+  form.tabLabel2 = String(tLabels[1] || '').trim() || '新闻资讯'
+  form.tabLabel3 = String(tLabels[2] || '').trim() || '招贤纳士'
+  form.welfareTitle = draft.welfareTitle || '薪酬与福利 极具竞争力'
+  form.welfareSubtitle = draft.welfareSubtitle || '优厚的薪酬与福利，是你追梦路上的坚强后盾，为你扫除后顾之忧。'
+  form.recruitSloganTitle = draft.recruitSloganTitle || '无限可能 等你探索'
+  form.recruitSloganSubtitle = draft.recruitSloganSubtitle || '在这里，与优秀团队携手重塑产业物联网与数字供应链未来'
+  form.coverMediaId = draft.coverMediaId != null ? Number(draft.coverMediaId) : null
+  form.introImage = draft.introImage ?? '/images/hm2-slide-3.jpg'
   form.intro = draft.intro ?? ''
-  form.introImage = draft.introImage ?? ''
-
-  if (draft.ceoLetter) {
-    form.ceoQuote = draft.ceoLetter.leftQuote ?? ''
-    form.ceoTitle = draft.ceoLetter.title ?? ''
-    form.ceoSignature = draft.ceoLetter.signature ?? ''
-    form.ceoButtonText = draft.ceoLetter.buttonText || '展开全部'
-    form.ceoExcerptText = Array.isArray(draft.ceoLetter.excerpt)
-      ? draft.ceoLetter.excerpt.join('\n')
-      : ''
-    form.ceoFullText = Array.isArray(draft.ceoLetter.fullParagraphs)
-      ? draft.ceoLetter.fullParagraphs.join('\n')
-      : ''
-  } else {
-    form.ceoQuote = ''
-    form.ceoTitle = ''
-    form.ceoSignature = ''
-    form.ceoButtonText = '展开全部'
-    form.ceoExcerptText = ''
-    form.ceoFullText = ''
-  }
-
-  form.teamTitle = draft.teamTitle ?? '管理团队'
-  form.teamMembers = Array.isArray(draft.teamMembers)
-    ? draft.teamMembers.map((m: any) => ({
-        name: m.name ?? '',
-        role: m.role ?? '',
-        avatar: m.avatar ?? '',
-        bioText: Array.isArray(m.bio) ? m.bio.join('\n') : '',
-      }))
-    : []
-
-  form.resourcesTitle = draft.resourcesTitle ?? '资料库'
-  form.resources = Array.isArray(draft.resources)
-    ? draft.resources.map((r: any) => ({
-        category: r.category ?? '企业资料',
-        title: r.title ?? '',
-        logoText: r.logoText ?? '',
-        logoColor: r.logoColor ?? '#2563eb',
-        url: r.url ?? '',
-        isVideo: Boolean(r.isVideo),
-      }))
-    : []
-
-  form.customerStories = Array.isArray(draft.customerStories)
-    ? draft.customerStories.map((s: any) => ({
-        quote: s.quote ?? '',
-        author: s.author ?? '',
-        company: s.company ?? '',
-        logoText: s.logoText ?? '',
-        videoUrl: s.videoUrl ?? '',
-      }))
-    : []
-
-  form.mission = draft.mission ?? ''
   form.vision = draft.vision ?? ''
-  form.joinTitle = draft.joinTitle ?? '期待您的加入'
-  form.joinButtonText = draft.joinButtonText ?? '查看职位'
-  form.joinUrl = draft.joinUrl ?? ''
-
-  form.values = Array.isArray(draft.values)
-    ? draft.values.map((v: any) => ({
-        title: v.title ?? '',
-        linesText: Array.isArray(v.lines)
-          ? v.lines.join('\n')
-          : typeof v.lines === 'string'
-            ? v.lines
-            : '',
-      }))
-    : []
+  form.mission = draft.mission ?? ''
+  form.valuesText = Array.isArray(draft.values)
+    ? draft.values
+        .map((v: any) => String(v?.title ?? '').trim())
+        .filter(Boolean)
+        .join('、')
+    : ''
+  form.bodyHtml = draft.bodyHtml ?? ''
+  form.seoTitle = draft.seo?.title ?? ''
+  form.seoDescription = draft.seo?.description ?? ''
+  form.milestonesImage = draft.milestonesImage ?? ''
 
   form.milestones = Array.isArray(draft.milestones)
-    ? draft.milestones.map((item: any) => ({
-        year: item.year ?? '',
-        title: item.title ?? '',
-        description: item.description ?? '',
+    ? draft.milestones.map((m: any, idx: number) => ({
+        year: String(m.year ?? ''),
+        title: m.title ?? '',
+        description: m.description ?? '',
+        sortOrder: m.sortOrder ?? (idx + 1) * 10,
+      }))
+    : []
+
+  form.qualifications = Array.isArray(draft.qualifications)
+    ? draft.qualifications.map((q: any) => ({
+        name: q.name ?? '',
+        description: q.description ?? '',
+        mediaId: q.mediaId != null ? Number(q.mediaId) : null,
+      }))
+    : []
+
+  form.certificates = Array.isArray(draft.certificates)
+    ? draft.certificates.map((c: any) => ({
+        category: c.category ?? '',
+        title: c.title ?? '',
+        code: c.code ?? '',
+        mediaId: c.mediaId != null ? Number(c.mediaId) : null,
       }))
     : []
 
   form.offices = Array.isArray(draft.offices)
-    ? draft.offices.map((o: any) => ({ ...o }))
+    ? draft.offices.map((o: any, idx: number) => ({
+        city: o.city ?? '',
+        phone: o.phone ?? '',
+        address: o.address ?? '',
+        image: o.image ?? '',
+        workplaceImage: o.workplaceImage ?? '',
+        mapX: typeof o.mapX === 'number' ? o.mapX : 68 + idx * 3,
+        mapY: typeof o.mapY === 'number' ? o.mapY : 45 + idx * 10,
+        landmark: o.landmark ?? '',
+        riverLabel: o.riverLabel ?? '',
+        roadsText: Array.isArray(o.roads) ? o.roads.join('、') : '',
+      }))
     : []
 
-  form.qualifications = Array.isArray(draft.qualifications)
-    ? draft.qualifications.map((item: any) => ({ ...item }))
+  form.hrEmail = draft.hrEmail ?? ''
+  form.welfareItems = Array.isArray(draft.welfareItems)
+    ? draft.welfareItems.map((w: any, idx: number) => ({
+        key: w.key || `salary-${idx}`,
+        title: w.title ?? '',
+        iconImage: w.iconImage ?? '',
+      }))
     : []
+  form.jobOpenings = Array.isArray(draft.jobOpenings)
+    ? draft.jobOpenings.map((j: any, idx: number) => ({
+        key: j.key || `job-${idx + 1}`,
+        title: j.title ?? '',
+        location: j.location ?? '',
+        icon: j.icon || 'default',
+        iconImage: j.iconImage ?? '',
+        dutiesText: Array.isArray(j.duties) ? j.duties.join('\n') : '',
+        requirementsText: Array.isArray(j.requirements) ? j.requirements.join('\n') : '',
+      }))
+    : []
+
+  isDirty.value = false
+  await nextTick()
+  suppressDirty = false
+}
+
+function openRichMedia(kind: 'IMAGE' | 'VIDEO', cb: (media: MediaItem) => void) {
+  mediaPickerTarget.value = 'rich-editor'
+  mediaPickerKind.value = kind
+  richMediaCallback = cb
+  mediaPickerOpen.value = true
+}
+
+function openPicker(target: string, kind: 'IMAGE' | 'VIDEO' | 'ALL' = 'ALL') {
+  mediaPickerTarget.value = target
+  mediaPickerKind.value = kind
+  mediaPickerOpen.value = true
+}
+
+function onMediaPicked(media: MediaItem) {
+  const target = mediaPickerTarget.value
+  const url = pickedMediaPublicUrl(media)
+  if (target === 'rich-editor') {
+    if (richMediaCallback) {
+      richMediaCallback(media)
+      richMediaCallback = null
+    }
+    mediaPickerOpen.value = false
+    return
+  }
+  if (target === 'cover') {
+    form.coverMediaId = Number(media.id)
+  } else if (target === 'introImage') {
+    form.introImage = url
+  } else if (target === 'milestonesImage') {
+    form.milestonesImage = url
+  } else if (target === 'body') {
+    const tag = `<p><img data-media-id="${media.id}" alt="${media.originalName.replace(/"/g, '')}" /></p>`
+    form.bodyHtml = (form.bodyHtml ? `${form.bodyHtml}\n` : '') + tag
+    ElMessage.success(`已插入素材图片 #${media.id}`)
+  } else if (target === 'bodyVideo') {
+    const tag = `<p><video data-media-id="${media.id}" src="${url}" controls playsinline preload="metadata"></video></p>`
+    form.bodyHtml = (form.bodyHtml ? `${form.bodyHtml}\n` : '') + tag
+    ElMessage.success(`已插入素材视频 #${media.id}`)
+  } else if (target.startsWith('qual-')) {
+    const idx = Number(target.replace('qual-', ''))
+    if (form.qualifications[idx]) {
+      form.qualifications[idx]!.mediaId = Number(media.id)
+    }
+  } else if (target.startsWith('cert-')) {
+    const idx = Number(target.replace('cert-', ''))
+    if (form.certificates[idx]) {
+      form.certificates[idx]!.mediaId = Number(media.id)
+    }
+  } else if (target.startsWith('office-')) {
+    const idx = Number(target.replace('office-', ''))
+    if (form.offices[idx]) {
+      form.offices[idx]!.image = url
+    }
+  } else if (target.startsWith('workplace-')) {
+    const idx = Number(target.replace('workplace-', ''))
+    if (form.offices[idx]) {
+      form.offices[idx]!.workplaceImage = url
+    }
+  } else if (target.startsWith('welfare-img-')) {
+    const idx = Number(target.replace('welfare-img-', ''))
+    if (form.welfareItems[idx]) {
+      form.welfareItems[idx]!.iconImage = url
+    }
+  } else if (target.startsWith('job-img-')) {
+    const idx = Number(target.replace('job-img-', ''))
+    if (form.jobOpenings[idx]) {
+      form.jobOpenings[idx]!.iconImage = url
+    }
+  }
+  mediaPickerOpen.value = false
 }
 
 function addMilestone() {
   if (form.milestones.length >= 20) {
-    ElMessage.warning('发展历程最多 20 条')
+    ElMessage.warning('发展历程节点最多支持 20 条')
     return
   }
-  form.milestones.push({ year: String(new Date().getFullYear()), title: '', description: '' })
+  form.milestones.push({
+    year: String(new Date().getFullYear()),
+    title: '',
+    description: '',
+    sortOrder: (form.milestones.length + 1) * 10,
+  })
+}
+
+function addQualification() {
+  if (form.qualifications.length >= 12) {
+    ElMessage.warning('荣誉牌匾最多支持 12 条')
+    return
+  }
+  form.qualifications.push({ name: '', description: '', mediaId: null })
+}
+
+function addCertificate() {
+  if (form.certificates.length >= 12) {
+    ElMessage.warning('资质证书墙最多 12 条')
+    return
+  }
+  form.certificates.push({ category: '发明专利证书', title: '', code: '', mediaId: null })
+}
+
+function addOffice() {
+  if (form.offices.length >= 20) {
+    ElMessage.warning('分支机构最多 20 条')
+    return
+  }
+  form.offices.push({
+    city: '',
+    phone: '',
+    address: '',
+    image: '',
+    workplaceImage: '',
+    mapX: 68,
+    mapY: 60,
+    landmark: '',
+    riverLabel: '',
+    roadsText: '',
+  })
+}
+
+function addWelfare() {
+  if (form.welfareItems.length >= 12) {
+    ElMessage.warning('员工福利最多 12 项')
+    return
+  }
+  form.welfareItems.push({ key: 'salary', title: '', iconImage: '' })
+}
+
+function addJobOpening() {
+  if (form.jobOpenings.length >= 20) {
+    ElMessage.warning('招聘岗位最多 20 个')
+    return
+  }
+  form.jobOpenings.push({
+    key: `job-${Date.now()}`,
+    title: '',
+    location: '珠海 / 上海',
+    icon: 'default',
+    iconImage: '',
+    dutiesText: '',
+    requirementsText: '',
+  })
+}
+
+function moveJob(idx: number, delta: number) {
+  const target = idx + delta
+  if (target < 0 || target >= form.jobOpenings.length) return
+  const [item] = form.jobOpenings.splice(idx, 1)
+  if (item) form.jobOpenings.splice(target, 0, item)
 }
 
 function validateBeforeSave(): boolean {
+  if (!form.title.trim()) {
+    ElMessage.warning('请填写页面标题')
+    return false
+  }
+  if (form.hrEmail.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.hrEmail.trim())) {
+    ElMessage.warning('HR 招聘邮箱格式不正确')
+    return false
+  }
   for (let i = 0; i < form.milestones.length; i++) {
-    const m = form.milestones[i]
-    if (!/^\d{4}$/.test((m.year ?? '').trim())) {
-      ElMessage.warning(`发展历程第 ${i + 1} 条年份需为 4 位数字（例如 2026）`)
+    const m = form.milestones[i]!
+    if (!/^\d{4}$/.test(m.year.trim())) {
+      ElMessage.warning(`发展历程第 ${i + 1} 条年份必须为 4 位数字，如 2026`)
+      return false
+    }
+    if (!m.title.trim()) {
+      ElMessage.warning(`发展历程第 ${i + 1} 条标题不能为空`)
+      return false
+    }
+  }
+  for (let i = 0; i < form.qualifications.length; i++) {
+    if (!form.qualifications[i]!.name.trim()) {
+      ElMessage.warning(`获得荣誉第 ${i + 1} 条名称不能为空`)
       return false
     }
   }
   return true
 }
 
+function splitLines(raw: string): string[] {
+  return raw
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
+function buildPayload(): Record<string, any> {
+  const parsedValues = form.valuesText
+    .split(/[、,，\s]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((title) => ({ title, lines: [] }))
+
+  return {
+    ...(view.value?.draft ?? {}),
+    title: form.title.trim(),
+    heroTitle: form.heroTitle.trim() || form.title.trim(),
+    tabLabels: [
+      form.tabLabel1.trim() || '公司概况',
+      form.tabLabel2.trim() || '新闻资讯',
+      form.tabLabel3.trim() || '招贤纳士',
+    ],
+    welfareTitle: form.welfareTitle.trim(),
+    welfareSubtitle: form.welfareSubtitle.trim(),
+    recruitSloganTitle: form.recruitSloganTitle.trim(),
+    recruitSloganSubtitle: form.recruitSloganSubtitle.trim(),
+    coverMediaId: form.coverMediaId,
+    introImage: form.introImage.trim(),
+    intro: form.intro.trim(),
+    vision: form.vision.trim(),
+    mission: form.mission.trim(),
+    values: parsedValues,
+    bodyHtml: form.bodyHtml,
+    seo: {
+      title: form.seoTitle.trim(),
+      description: form.seoDescription.trim(),
+    },
+    milestonesImage: form.milestonesImage.trim(),
+    milestones: form.milestones.map((m, idx) => ({
+      year: m.year.trim(),
+      title: m.title.trim(),
+      description: m.description.trim(),
+      sortOrder: (idx + 1) * 10,
+    })),
+    qualifications: form.qualifications.map((q) => ({
+      name: q.name.trim(),
+      description: q.description.trim(),
+      mediaId: q.mediaId,
+      imageUrl: q.mediaId ? `/api/public/media/${q.mediaId}` : undefined,
+    })),
+    certificates: form.certificates
+      .filter((c) => c.title.trim())
+      .map((c) => ({
+        category: c.category.trim(),
+        title: c.title.trim(),
+        code: c.code.trim(),
+        mediaId: c.mediaId,
+        imageUrl: c.mediaId ? `/api/public/media/${c.mediaId}` : undefined,
+      })),
+    offices: form.offices
+      .filter((o) => o.city.trim())
+      .map((o) => ({
+        city: o.city.trim(),
+        phone: o.phone.trim(),
+        address: o.address.trim(),
+        image: o.image.trim(),
+        workplaceImage: o.workplaceImage.trim(),
+        mapX: Math.max(0, Math.min(100, Math.round(o.mapX || 68))),
+        mapY: Math.max(0, Math.min(100, Math.round(o.mapY || 60))),
+        landmark: o.landmark.trim(),
+        riverLabel: o.riverLabel.trim(),
+        roads: o.roadsText
+          .split(/[、,，\s]+/)
+          .map((r) => r.trim())
+          .filter(Boolean)
+          .slice(0, 3),
+      })),
+    hrEmail: form.hrEmail.trim(),
+    welfareItems: form.welfareItems
+      .filter((w) => w.title.trim())
+      .map((w) => ({
+        key: w.key.trim() || 'salary',
+        title: w.title.trim(),
+        iconImage: w.iconImage.trim(),
+      })),
+    jobOpenings: form.jobOpenings
+      .filter((j) => j.title.trim())
+      .map((j, idx) => ({
+        key: j.key.trim() || `job-${idx + 1}`,
+        title: j.title.trim(),
+        location: j.location.trim(),
+        icon: j.icon.trim() || 'default',
+        iconImage: j.iconImage.trim(),
+        duties: splitLines(j.dutiesText),
+        requirements: splitLines(j.requirementsText),
+      })),
+  }
+}
+
+const livePreviewData = computed(() => ({
+  scope: 'ABOUT' as const,
+  payload: buildPayload(),
+}))
+
 async function onSave(): Promise<boolean> {
   if (!validateBeforeSave()) return false
-  const payload: Record<string, any> = {
-    ...(view.value?.draft ?? {}),
-    heroTitle: form.heroTitle,
-    heroSubtitle: form.heroSubtitle,
-    heroEyebrow: form.heroEyebrow,
-    heroBgType: form.heroBgType,
-    heroBgImage: form.heroBgImage,
-    heroBgVideo: form.heroBgVideo,
-    showHeroLogoMark: form.showHeroLogoMark,
-    showIntro: form.showIntro,
-    showIntroImage: form.showIntroImage,
-    introImageMode: form.introImageMode,
-    showCeoLetter: form.showCeoLetter,
-    showQualifications: form.showQualifications,
-    showMilestones: form.showMilestones,
-    showOffices: form.showOffices,
-    introTitle: form.introTitle,
-    intro: form.intro,
-    introImage: form.introImage,
-    ceoLetter: {
-      leftQuote: form.ceoQuote,
-      title: form.ceoTitle,
-      signature: form.ceoSignature,
-      buttonText: form.ceoButtonText,
-      excerpt: form.ceoExcerptText
-        .split(/\n+/)
-        .map((s) => s.trim())
-        .filter(Boolean),
-      fullParagraphs: form.ceoFullText
-        .split(/\n+/)
-        .map((s) => s.trim())
-        .filter(Boolean),
-    },
-    teamTitle: form.teamTitle,
-    teamMembers: form.teamMembers
-      .filter((m) => m.name.trim())
-      .map((m) => ({
-        name: m.name.trim(),
-        role: m.role.trim(),
-        avatar: m.avatar?.trim() || undefined,
-        bio: m.bioText
-          .split(/\n+/)
-          .map((s) => s.trim())
-          .filter(Boolean),
-      })),
-    resourcesTitle: form.resourcesTitle,
-    resources: form.resources.filter((r) => r.title.trim()),
-    customerStories: form.customerStories.filter((s) => s.quote.trim()),
-    mission: form.mission,
-    vision: form.vision,
-    values: form.values
-      .filter((v) => v.title.trim())
-      .map((v) => ({
-        title: v.title.trim(),
-        lines: v.linesText
-          .split(/\n+/)
-          .map((s) => s.trim())
-          .filter(Boolean),
-      })),
-    joinTitle: form.joinTitle,
-    joinButtonText: form.joinButtonText,
-    joinUrl: form.joinUrl,
-    milestones: form.milestones,
-    offices: form.offices.filter((o) => o.city.trim()),
-    qualifications: form.qualifications,
-  }
-  const ok = await save(payload)
-  if (ok) fill()
+  const ok = await save(buildPayload())
+  if (ok) await fill()
   return ok
 }
 
 async function onPublish() {
-  const saved = await onSave()
-  if (saved === false) return
-  if (await publish()) fill()
+  if (!validateBeforeSave()) return
+  const ok = await publish(buildPayload())
+  if (ok) await fill()
 }
 
-onMounted(async () => {
-  await load()
-  fill()
+async function initLoad() {
+  await Promise.all([load(), loadLinkedNews()])
+  await fill()
+}
+
+onMounted(() => {
+  void initLoad()
 })
 </script>
 
 <template>
   <ConfigPanel
-    title="关于我们（5 大子页签全模块配置）"
+    title="关于我们"
     :status="view?.status"
     :draft-version="view?.draftVersion"
     :published-version="view?.publishedVersion"
@@ -437,510 +731,461 @@ onMounted(async () => {
     :loading="loading"
     :saving="saving"
     :publishing="publishing"
+    :load-error="loadError"
+    :live-preview-path="liveAboutPreviewPath"
+    :live-preview-data="livePreviewData"
     @save="onSave"
     @publish="onPublish"
+    @retry="initLoad"
   >
-    <el-alert v-if="loadError" type="error" :closable="false" :title="loadError" style="margin-bottom: 14px" />
+    <template #tips>
+      <p>对应官网关于我们页面三大浮动页签：公司概况、新闻资讯、招贤纳士。</p>
+      <p>全国网点与地图同时为联系我们页面提供全国分支网络数据，修改发布后全站自动同步。</p>
+    </template>
+
+    <PageRelationBar
+      :relations="[
+        { label: '联系我们页分支网络', desc: '共享全国网点数据', path: '/pages/contact' },
+        { label: '新闻中心稿件库', desc: '自动同步新闻页签', path: '/contents/news' },
+        { label: '投递简历咨询弹窗', desc: '受咨询开关控制', path: '/pages/contact' },
+      ]"
+    />
 
     <el-tabs v-model="activeTab" @tab-change="onTabChange">
-      <!-- Tab 1: 企业简介与 CEO 信件 -->
-      <el-tab-pane label="1. 企业简介 & CEO的一封信" name="intro">
-        <el-form label-width="140px" class="form">
-          <el-divider content-position="left">顶部首屏横幅（支持图片/视频背景可换、自定义标题/副标题/标签）</el-divider>
-          <el-form-item label="首屏大标题">
-            <el-input v-model="form.heroTitle" maxlength="100" show-word-limit placeholder="例如：以物联网技术和软件服务改变公路货运" />
-          </el-form-item>
-          <el-form-item label="首屏副标题">
-            <el-input v-model="form.heroSubtitle" maxlength="200" show-word-limit placeholder="选填，展示在首屏大标题下方" />
-          </el-form-item>
-          <el-form-item label="首屏眉标/标签">
-            <el-input v-model="form.heroEyebrow" maxlength="50" show-word-limit placeholder="选填，例如：ABOUT US / 关于我们" style="width: 320px" />
-          </el-form-item>
-          <el-form-item label="首屏背景类型">
-            <el-radio-group v-model="form.heroBgType">
-              <el-radio-button value="default">默认深空流光</el-radio-button>
-              <el-radio-button value="image">自定义背景图片</el-radio-button>
-              <el-radio-button value="video">自定义背景视频</el-radio-button>
-            </el-radio-group>
-          </el-form-item>
-          <el-form-item v-if="form.heroBgType === 'image'" label="自定义背景图片">
-            <div style="display: flex; gap: 10px; width: 100%; align-items: center">
-              <el-input v-model="form.heroBgImage" placeholder="输入图片 URL 或从素材库选择" />
-              <el-button @click="openMediaPicker('aboutHeroImg', 'IMAGE')">选择素材</el-button>
-              <el-button v-if="form.heroBgImage" link type="danger" @click="form.heroBgImage = ''">清除</el-button>
-            </div>
-            <div v-if="form.heroBgImage" style="margin-top: 8px">
-              <img :src="form.heroBgImage" style="max-height: 90px; border-radius: 4px; border: 1px solid #ddd" />
-            </div>
-          </el-form-item>
-          <el-form-item v-if="form.heroBgType === 'video'" label="自定义背景视频">
-            <div style="display: flex; gap: 10px; width: 100%; align-items: center">
-              <el-input v-model="form.heroBgVideo" placeholder="输入视频 URL (mp4/webm) 或从素材库选择" />
-              <el-button @click="openMediaPicker('aboutHeroVid', 'VIDEO')">选择视频</el-button>
-              <el-button v-if="form.heroBgVideo" link type="danger" @click="form.heroBgVideo = ''">清除</el-button>
-            </div>
-            <div v-if="form.heroBgVideo" style="margin-top: 8px">
-              <video :src="form.heroBgVideo" style="max-height: 90px; border-radius: 4px" muted autoplay loop></video>
-            </div>
-          </el-form-item>
-          <el-form-item label="字母Logo水印">
-            <el-switch v-model="form.showHeroLogoMark" active-text="显示大写字母水印" inactive-text="关闭水印（纯净标题）" />
-          </el-form-item>
+      <el-tab-pane label="1. 公司概况与页签名称" name="basic">
+        <div class="tab-toolbar">
+          <span class="muted">配置首屏标语、三大页签名称、公司简介及企业文化</span>
+        </div>
 
-          <el-divider content-position="left">企业简介区块配置</el-divider>
-          <el-form-item label="启用企业简介模块">
-            <el-switch v-model="form.showIntro" active-text="显示企业简介" inactive-text="隐藏此模块" />
+        <el-form label-width="130px">
+          <el-form-item label="页面标题" required>
+            <el-input v-model="form.title" maxlength="60" show-word-limit style="max-width: 360px" />
           </el-form-item>
-          <template v-if="form.showIntro">
-            <el-form-item label="简介区块标题">
-              <el-input v-model="form.introTitle" maxlength="60" show-word-limit />
-            </el-form-item>
-            <el-form-item label="企业简介正文">
-              <el-input
-                v-model="form.intro"
-                type="textarea"
-                :rows="5"
-                maxlength="2000"
-                show-word-limit
-                placeholder="每段一行，留空时展示标准简介文案"
+          <el-form-item label="三大页签名称">
+            <div style="display: flex; gap: 10px; flex-wrap: wrap">
+              <el-input v-model="form.tabLabel1" maxlength="16" placeholder="第1页签，默认公司概况" style="width: 170px" />
+              <el-input v-model="form.tabLabel2" maxlength="16" placeholder="第2页签，默认新闻资讯" style="width: 170px" />
+              <el-input v-model="form.tabLabel3" maxlength="16" placeholder="第3页签，默认招贤纳士" style="width: 170px" />
+            </div>
+          </el-form-item>
+          <el-form-item label="首屏主标语">
+            <el-input v-model="form.heroTitle" maxlength="100" show-word-limit style="max-width: 620px" placeholder="如：前沿科技与产业深度融合 为企业打造数字化供应链生态" />
+          </el-form-item>
+          <el-form-item label="公司简介图片或视频">
+            <div class="pick-row">
+              <video
+                v-if="form.introImage && isVideoMediaUrl(form.introImage)"
+                :src="adminMediaPreviewUrl(form.introImage)"
+                muted
+                autoplay
+                loop
+                playsinline
+                class="thumb"
               />
+              <img v-else-if="form.introImage" :src="adminMediaPreviewUrl(form.introImage)" alt="简介配图" class="thumb" />
+              <span v-else class="muted">未选择简介配图或视频</span>
+              <el-button size="small" @click="openPicker('introImage', 'ALL')">从素材中心选择图片/视频</el-button>
+              <el-button v-if="form.introImage" size="small" link type="danger" @click="form.introImage = ''">清除</el-button>
+            </div>
+          </el-form-item>
+          <el-form-item label="公司简介正文">
+            <el-input
+              v-model="form.intro"
+              type="textarea"
+              :rows="6"
+              maxlength="2000"
+              show-word-limit
+              placeholder="支持空行分段，每段对应前台公司简介正文的一段"
+            />
+          </el-form-item>
+          <el-divider content-position="left">愿景、使命与价值观</el-divider>
+          <el-form-item label="公司的愿景">
+            <el-input v-model="form.vision" maxlength="500" show-word-limit placeholder="成为领先的产业物联网与数字供应链服务提供商！" />
+          </el-form-item>
+          <el-form-item label="公司的使命">
+            <el-input v-model="form.mission" maxlength="500" show-word-limit placeholder="科技赋能产业，数据驱动协同，让每一环运行透明高效！" />
+          </el-form-item>
+          <el-form-item label="公司的价值观">
+            <el-input v-model="form.valuesText" maxlength="200" placeholder="多项请用顿号隔开，如：客户第一、团队合作、务实笃行" />
+          </el-form-item>
+          <el-divider content-position="left">SEO 设置</el-divider>
+          <el-form-item label="SEO 标题">
+            <el-input v-model="form.seoTitle" maxlength="80" show-word-limit />
+          </el-form-item>
+          <el-form-item label="SEO 描述">
+            <el-input v-model="form.seoDescription" type="textarea" :rows="2" maxlength="200" show-word-limit />
+          </el-form-item>
+        </el-form>
+
+        <el-collapse v-model="bodyCollapse" style="margin-top: 12px">
+          <el-collapse-item title="高级：补充自定义图文正文 HTML" name="html">
+            <RichMediaEditor v-model="form.bodyHtml" @pick-media="openRichMedia" />
+          </el-collapse-item>
+        </el-collapse>
+      </el-tab-pane>
+
+      <el-tab-pane label="2. 发展历程" name="milestones">
+        <el-form label-width="110px">
+          <el-form-item label="发展历程大图">
+            <div class="pick-row">
+              <img
+                v-if="form.milestonesImage"
+                :src="adminMediaPreviewUrl(form.milestonesImage)"
+                alt="发展历程大图"
+                class="thumb"
+                style="width: 160px; height: 72px; object-fit: cover; border-radius: 0"
+              />
+              <span v-else class="muted">未选择图片（留空时回退展示下方节点时间轴）</span>
+              <el-button size="small" @click="openPicker('milestonesImage', 'IMAGE')">从素材中心选择图片</el-button>
+              <el-button v-if="form.milestonesImage" size="small" link type="danger" @click="form.milestonesImage = ''">清除</el-button>
+            </div>
+          </el-form-item>
+        </el-form>
+        <div class="tab-toolbar">
+          <span class="muted">对应波浪上升时间轴节点，建议配置 5~7 个关键年份节点</span>
+          <div class="row-actions">
+            <el-button type="primary" size="small" :disabled="form.milestones.length >= 20" @click="addMilestone">+ 添加发展历程</el-button>
+          </div>
+        </div>
+        <div v-for="(item, idx) in form.milestones" :key="idx" class="card-row">
+          <div class="card-row__head">
+            <strong>节点 #{{ idx + 1 }}</strong>
+            <el-button link type="danger" @click="form.milestones.splice(idx, 1)">删除</el-button>
+          </div>
+          <el-form label-width="90px">
+            <el-row :gutter="12">
+              <el-col :span="8">
+                <el-form-item label="年份" required>
+                  <el-input v-model="item.year" maxlength="4" placeholder="如：2026" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="16">
+                <el-form-item label="里程碑标题" required>
+                  <el-input v-model="item.title" maxlength="40" show-word-limit />
+                </el-form-item>
+              </el-col>
+            </el-row>
+            <el-form-item label="说明">
+              <el-input v-model="item.description" type="textarea" :rows="2" maxlength="200" show-word-limit />
             </el-form-item>
-            <el-form-item label="右侧配图设置">
-              <el-switch v-model="form.showIntroImage" active-text="显示配图/动效" inactive-text="不放图片（文字全宽排版）" />
+          </el-form>
+        </div>
+      </el-tab-pane>
+
+      <el-tab-pane label="3. 荣誉与资质证书" name="qualifications">
+        <div class="tab-toolbar">
+          <strong>获得荣誉牌匾</strong>
+          <div class="row-actions">
+            <el-button type="primary" size="small" :disabled="form.qualifications.length >= 12" @click="addQualification">+ 添加荣誉牌匾</el-button>
+          </div>
+        </div>
+        <div v-for="(q, idx) in form.qualifications" :key="`q-${idx}`" class="card-row">
+          <div class="card-row__head">
+            <strong>荣誉牌匾 #{{ idx + 1 }}</strong>
+            <el-button link type="danger" @click="form.qualifications.splice(idx, 1)">删除</el-button>
+          </div>
+          <el-form label-width="100px">
+            <el-form-item label="荣誉名称" required>
+              <el-input v-model="q.name" maxlength="60" show-word-limit placeholder="如：国家高新技术企业" />
             </el-form-item>
-            <template v-if="form.showIntroImage">
-              <el-form-item label="配图形式">
-                <el-radio-group v-model="form.introImageMode">
-                  <el-radio-button value="image">自定义图片</el-radio-button>
-                  <el-radio-button value="radar">科技雷达动效</el-radio-button>
-                </el-radio-group>
-              </el-form-item>
-              <el-form-item v-if="form.introImageMode === 'image'" label="企业简介图片">
-                <div style="display: flex; gap: 10px; width: 100%; align-items: center">
-                  <el-input v-model="form.introImage" placeholder="输入图片 URL 或从素材库选择" />
-                  <el-button @click="openMediaPicker('aboutIntroImg', 'IMAGE')">选择素材</el-button>
-                  <el-button v-if="form.introImage" link type="danger" @click="form.introImage = ''">清除</el-button>
-                </div>
-                <div v-if="form.introImage" style="margin-top: 8px">
-                  <img :src="form.introImage" style="max-height: 120px; border-radius: 6px; border: 1px solid #ddd" />
-                </div>
-              </el-form-item>
+            <el-form-item label="颁授机构/说明">
+              <el-input v-model="q.description" maxlength="120" />
+            </el-form-item>
+            <el-form-item label="牌匾实景图">
+              <div class="pick-row">
+                <img v-if="q.mediaId" :src="`/api/admin/media/${q.mediaId}/file`" :alt="q.name" class="thumb" />
+                <span v-else class="muted">留空时展示金色荣誉牌匾样式</span>
+                <el-button size="small" @click="openPicker(`qual-${idx}`, 'IMAGE')">选择图片</el-button>
+                <el-button v-if="q.mediaId" size="small" link type="danger" @click="q.mediaId = null">清除</el-button>
+              </div>
+            </el-form-item>
+          </el-form>
+        </div>
+
+        <el-divider />
+        <div class="tab-toolbar">
+          <strong>扇形资质证书墙</strong>
+          <div class="row-actions">
+            <el-button type="primary" size="small" :disabled="form.certificates.length >= 12" @click="addCertificate">+ 添加证书</el-button>
+          </div>
+        </div>
+        <div v-for="(cert, idx) in form.certificates" :key="`c-${idx}`" class="card-row">
+          <div class="card-row__head">
+            <strong>证书 #{{ idx + 1 }}</strong>
+            <el-button link type="danger" @click="form.certificates.splice(idx, 1)">删除</el-button>
+          </div>
+          <el-form label-width="100px">
+            <el-row :gutter="12">
+              <el-col :span="10">
+                <el-form-item label="证书分类">
+                  <el-input v-model="cert.category" maxlength="30" placeholder="如：发明专利证书 / 软件著作权" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="14">
+                <el-form-item label="证书编号">
+                  <el-input v-model="cert.code" maxlength="60" placeholder="如：ZL 2022 1 0864219.X" />
+                </el-form-item>
+              </el-col>
+            </el-row>
+            <el-form-item label="证书名称" required>
+              <el-input v-model="cert.title" maxlength="80" show-word-limit />
+            </el-form-item>
+            <el-form-item label="证书扫描件">
+              <div class="pick-row">
+                <img v-if="cert.mediaId" :src="`/api/admin/media/${cert.mediaId}/file`" :alt="cert.title" class="thumb" />
+                <span v-else class="muted">未上传时展示统一矢量证书样式</span>
+                <el-button size="small" @click="openPicker(`cert-${idx}`, 'IMAGE')">选择图片</el-button>
+                <el-button v-if="cert.mediaId" size="small" link type="danger" @click="cert.mediaId = null">清除</el-button>
+              </div>
+            </el-form-item>
+          </el-form>
+        </div>
+      </el-tab-pane>
+
+      <el-tab-pane label="4. 全国网点与地图" name="offices">
+        <el-alert
+          type="info"
+          :closable="false"
+          style="margin-bottom: 12px"
+          title="这里的城市与办公地址同时驱动关于我们公司概况网点地图、招贤纳士工作地点街景以及联系我们页面的全国服务网络。"
+        />
+        <div class="tab-toolbar">
+          <span class="muted">地图 X / Y 为互动地图上的 0~100 百分比定位坐标</span>
+          <div class="row-actions">
+            <el-button size="small" link type="primary" @click="router.push('/pages/contact')">前往联系我们页 →</el-button>
+            <el-button type="primary" size="small" @click="addOffice">+ 添加分支机构</el-button>
+          </div>
+        </div>
+        <div v-for="(off, idx) in form.offices" :key="idx" class="card-row">
+          <div class="card-row__head">
+            <strong>分支机构 #{{ idx + 1 }}</strong>
+            <el-button link type="danger" @click="form.offices.splice(idx, 1)">删除</el-button>
+          </div>
+          <el-form label-width="110px">
+            <el-row :gutter="12">
+              <el-col :span="10">
+                <el-form-item label="城市/机构名" required>
+                  <el-input v-model="off.city" maxlength="30" placeholder="如：珠海总部研发中心" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="14">
+                <el-form-item label="联系电话">
+                  <el-input v-model="off.phone" maxlength="32" />
+                </el-form-item>
+              </el-col>
+            </el-row>
+            <el-form-item label="办公地址">
+              <el-input v-model="off.address" maxlength="150" />
+            </el-form-item>
+            <el-form-item label="实景图片或视频">
+              <div class="pick-row">
+                <video
+                  v-if="off.image && isVideoMediaUrl(off.image)"
+                  :src="adminMediaPreviewUrl(off.image)"
+                  muted
+                  autoplay
+                  loop
+                  playsinline
+                  class="thumb"
+                />
+                <img v-else-if="off.image" :src="adminMediaPreviewUrl(off.image)" :alt="off.city" class="thumb" />
+                <span v-else class="muted">未选择实景配图或视频</span>
+                <el-button size="small" @click="openPicker(`office-${idx}`, 'ALL')">从素材中心选择图片/视频</el-button>
+                <el-button v-if="off.image" size="small" link type="danger" @click="off.image = ''">清除</el-button>
+              </div>
+            </el-form-item>
+            <el-form-item label="工作地点展示图片">
+              <div class="pick-row">
+                <img
+                  v-if="off.workplaceImage"
+                  :src="adminMediaPreviewUrl(off.workplaceImage)"
+                  :alt="`${off.city}工作地点`"
+                  class="thumb"
+                />
+                <span v-else class="muted">用于「招贤纳士」底部工作地点全幅展示，留空则回退上方实景图</span>
+                <el-button size="small" @click="openPicker(`workplace-${idx}`, 'IMAGE')">从素材中心选择图片</el-button>
+                <el-button v-if="off.workplaceImage" size="small" link type="danger" @click="off.workplaceImage = ''">清除</el-button>
+              </div>
+            </el-form-item>
+            <el-row :gutter="12">
+              <el-col :span="12">
+                <el-form-item label="地图横向比例">
+                  <el-input-number v-model="off.mapX" :min="0" :max="100" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="地图纵向比例">
+                  <el-input-number v-model="off.mapY" :min="0" :max="100" />
+                </el-form-item>
+              </el-col>
+            </el-row>
+            <el-row :gutter="12">
+              <el-col :span="8">
+                <el-form-item label="区域地标">
+                  <el-input v-model="off.landmark" maxlength="60" placeholder="如：唐家湾科创海岸" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="8">
+                <el-form-item label="水系/绿廊标签">
+                  <el-input v-model="off.riverLabel" maxlength="40" placeholder="如：情侣北路海岸线" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="8">
+                <el-form-item label="周边道路">
+                  <el-input v-model="off.roadsText" maxlength="80" placeholder="顿号隔开，最多3条" />
+                </el-form-item>
+              </el-col>
+            </el-row>
+          </el-form>
+        </div>
+      </el-tab-pane>
+
+      <el-tab-pane label="5. 新闻资讯联动" name="news">
+        <div class="tab-toolbar">
+          <span class="muted">
+            官网关于我们第 2 个页签实时读取已发布新闻，与新闻中心及首页最新动态同源联动。
+          </span>
+          <div class="row-actions">
+            <el-button size="small" @click="loadLinkedNews">刷新列表</el-button>
+            <el-button size="small" type="primary" plain @click="router.push('/contents/news/create')">+ 发布新闻稿件</el-button>
+            <el-button size="small" type="primary" @click="router.push('/contents/news')">进入新闻列表 →</el-button>
+          </div>
+        </div>
+
+        <el-table v-loading="loadingNews" :data="linkedNews" border stripe>
+          <el-table-column prop="id" label="ID" width="76" />
+          <el-table-column prop="title" label="新闻标题" min-width="240" />
+          <el-table-column label="状态" width="100" align="center">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.status === 'PUBLISHED' ? 'success' : 'info'">
+                {{ row.status === 'PUBLISHED' ? '已上线' : row.status === 'OFFLINE' ? '已下线' : '草稿' }}
+              </el-tag>
             </template>
-          </template>
-
-          <el-divider content-position="left">CEO的一封信与全文弹窗配置</el-divider>
-          <el-form-item label="启用CEO信件模块">
-            <el-switch v-model="form.showCeoLetter" active-text="显示CEO的一封信" inactive-text="隐藏此模块" />
-          </el-form-item>
-          <template v-if="form.showCeoLetter">
-            <el-form-item label="左侧背景卡金句">
-              <el-input v-model="form.ceoQuote" type="textarea" :rows="2" maxlength="200" />
-            </el-form-item>
-            <el-form-item label="信件主标题">
-              <el-input v-model="form.ceoTitle" maxlength="80" />
-            </el-form-item>
-            <el-form-item label="签名文字">
-              <el-input v-model="form.ceoSignature" maxlength="30" style="width: 220px" />
-            </el-form-item>
-            <el-form-item label="卡片摘录(每段1行)">
-              <el-input v-model="form.ceoExcerptText" type="textarea" :rows="4" placeholder="每行一段，展示在右侧卡片上" />
-            </el-form-item>
-            <el-form-item label="弹窗全文(每段1行)">
-              <el-input v-model="form.ceoFullText" type="textarea" :rows="6" placeholder="点击「展开全部」弹窗中显示的完整信件段落" />
-            </el-form-item>
-          </template>
-        </el-form>
+          </el-table-column>
+          <el-table-column prop="displayTime" label="展示日期" width="160" />
+          <el-table-column label="操作" width="120" align="center">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="router.push(`/contents/news/${row.id}/edit`)">编辑稿件</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
       </el-tab-pane>
 
-      <!-- Tab 2: 管理团队 -->
-      <el-tab-pane label="2. 管理团队 & 详情弹窗" name="team">
-        <input
-          ref="avatarFileInput"
-          type="file"
-          accept="image/png,image/jpeg,image/webp,image/svg+xml"
-          style="display: none"
-          @change="onAvatarFileSelected"
-        />
+      <el-tab-pane label="6. 招贤纳士与岗位" name="recruit">
+        <div class="tab-toolbar">
+          <span class="muted">对应官网招贤纳士页签中的薪酬福利、招聘标语、热招岗位及底部工作地点切换</span>
+          <div class="row-actions">
+            <el-button size="small" link type="primary" @click="activeTab = 'offices'">管理底部工作地点城市 →</el-button>
+          </div>
+        </div>
 
-        <el-alert
-          type="info"
-          :closable="false"
-          show-icon
-          style="margin-bottom: 16px"
-          title="管理团队配置说明：支持为每位高管上传真实照片、自由调整前后排序、编辑职务与详细履历。修改后点击右上角「保存草稿」并「发布上线」，前台即可实时生效。"
-        />
-
-        <el-form label-width="140px" class="form" style="margin-bottom: 16px">
-          <el-form-item label="团队页面标题">
-            <el-input v-model="form.teamTitle" maxlength="60" style="width: 320px" placeholder="管理团队" />
+        <el-form label-width="130px" style="margin-bottom: 14px">
+          <el-form-item label="HR 招聘邮箱">
+            <el-input v-model="form.hrEmail" maxlength="120" style="max-width: 360px" placeholder="hr@xinlian-tech.com" />
+          </el-form-item>
+          <el-form-item label="福利区标题/副标题">
+            <div style="display: flex; gap: 10px; flex-wrap: wrap; width: 100%">
+              <el-input v-model="form.welfareTitle" maxlength="60" placeholder="薪酬与福利 极具竞争力" style="width: 260px" />
+              <el-input v-model="form.welfareSubtitle" maxlength="160" placeholder="福利区副标题" style="flex: 1; min-width: 260px" />
+            </div>
+          </el-form-item>
+          <el-form-item label="招聘插画标语">
+            <div style="display: flex; gap: 10px; flex-wrap: wrap; width: 100%">
+              <el-input v-model="form.recruitSloganTitle" maxlength="60" placeholder="无限可能 等你探索" style="width: 260px" />
+              <el-input v-model="form.recruitSloganSubtitle" maxlength="160" placeholder="标语副标题" style="flex: 1; min-width: 260px" />
+            </div>
           </el-form-item>
         </el-form>
 
-        <div class="team-cards-list">
-          <div v-for="(tm, tIdx) in form.teamMembers" :key="tIdx" class="team-member-edit-card">
-            <div class="team-card-header">
-              <div class="team-card-header__title">
-                <span class="badge">#{{ tIdx + 1 }}</span>
-                <strong>{{ tm.name || '未命名高管' }}</strong>
-                <span v-if="tm.role" class="sub-role">{{ tm.role }}</span>
-              </div>
-              <div class="team-card-header__actions">
-                <el-button
-                  size="small"
-                  :disabled="tIdx === 0"
-                  @click="moveMember(tIdx, -1)"
-                >
-                  上移
-                </el-button>
-                <el-button
-                  size="small"
-                  :disabled="tIdx === form.teamMembers.length - 1"
-                  @click="moveMember(tIdx, 1)"
-                >
-                  下移
-                </el-button>
-                <el-button
-                  size="small"
-                  type="primary"
-                  plain
-                  @click="previewMember = tm"
-                >
-                  预览弹窗效果
-                </el-button>
-                <el-button
-                  size="small"
-                  link
-                  type="danger"
-                  @click="form.teamMembers.splice(tIdx, 1)"
-                >
-                  删除
-                </el-button>
-              </div>
-            </div>
-
-            <div class="team-card-body">
-              <div class="avatar-col">
-                <div class="avatar-preview-box" @click="triggerUploadAvatar(tIdx)">
-                  <img v-if="tm.avatar" :src="resolveAvatar(tm.avatar)" :alt="tm.name" class="avatar-img" />
-                  <div v-else class="avatar-placeholder">
-                    <span class="avatar-placeholder__icon">+</span>
-                    <span>点击上传照片</span>
-                  </div>
-                  <div class="avatar-hover-mask">
-                    <span>更换照片</span>
-                  </div>
-                </div>
-                <div class="avatar-actions">
-                  <el-button
-                    size="small"
-                    type="primary"
-                    :loading="uploadingAvatar && uploadingMemberIdx === tIdx"
-                    @click="triggerUploadAvatar(tIdx)"
-                  >
-                    上传照片
-                  </el-button>
-                  <el-button
-                    v-if="tm.avatar"
-                    size="small"
-                    link
-                    type="danger"
-                    @click="tm.avatar = ''"
-                  >
-                    清除
-                  </el-button>
-                </div>
-                <div class="avatar-hint">建议 4:5 比例竖版人像，JPG/PNG/SVG</div>
-              </div>
-
-              <div class="info-col">
-                <div class="row-inline">
-                  <el-input v-model="tm.name" placeholder="姓名" style="width: 180px">
-                    <template #prepend>姓名</template>
-                  </el-input>
-                  <el-input v-model="tm.role" placeholder="职务（如：首席执行官）" style="flex: 1">
-                    <template #prepend>职务</template>
-                  </el-input>
-                </div>
-
-                <div class="row-inline">
-                  <el-input v-model="tm.avatar" placeholder="头像图片 URL（如 /api/public/media/1）" style="width: 100%">
-                    <template #prepend>头像URL</template>
-                  </el-input>
-                </div>
-
-                <div class="bio-box">
-                  <div class="bio-label">
-                    <span>高管履历与个人介绍（前台点击卡片弹窗展示，每行一段）</span>
-                    <el-button link type="primary" size="small" @click="previewMember = tm">查看弹窗效果</el-button>
-                  </div>
-                  <el-input
-                    v-model="tm.bioText"
-                    type="textarea"
-                    :rows="4"
-                    placeholder="请输入高管履历介绍，支持多段落，每行一段..."
-                  />
-                </div>
-              </div>
-            </div>
+        <div class="tab-toolbar">
+          <strong>员工福利卡片</strong>
+          <el-button size="small" :disabled="form.welfareItems.length >= 12" @click="addWelfare">+ 添加福利</el-button>
+        </div>
+        <p class="muted" style="margin: -4px 0 10px">
+          支持点击图标从内置图标库选择，或点击「自定义图」上传自己的图标图片（上传图片后前台优先展示图片）
+        </p>
+        <div class="welfare-list">
+          <div v-for="(w, wIdx) in form.welfareItems" :key="`w-${wIdx}`" class="welfare-row">
+            <IconPickerSelect v-model="w.key" :options="WELFARE_ICON_PICKER_OPTIONS" compact />
+            <img v-if="w.iconImage" :src="adminMediaPreviewUrl(w.iconImage)" alt="自定义图标" class="mini-icon-thumb" />
+            <el-button size="small" @click="openPicker(`welfare-img-${wIdx}`, 'IMAGE')">
+              {{ w.iconImage ? '换图' : '自定义图' }}
+            </el-button>
+            <el-button v-if="w.iconImage" size="small" link type="danger" @click="w.iconImage = ''">清图</el-button>
+            <el-input v-model="w.title" maxlength="30" placeholder="福利标题，如：薪酬及五险一金" style="width: 220px" />
+            <el-button link type="danger" @click="form.welfareItems.splice(wIdx, 1)">删除</el-button>
           </div>
         </div>
-
-        <div style="margin: 16px 0 28px">
-          <el-button type="primary" plain @click="addTeamMember">
-            + 添加管理团队成员
-          </el-button>
-        </div>
-
-        <el-divider content-position="left">团队专区前台 1:1 实景预演（点击任意卡片可测试履历详情弹窗）</el-divider>
-        <div class="team-live-preview">
-          <h2 class="preview-title">{{ form.teamTitle || '管理团队' }}</h2>
-          <div class="preview-grid">
-            <div
-              v-for="(tm, idx) in form.teamMembers"
-              :key="idx"
-              class="preview-card"
-              @click="previewMember = tm"
-            >
-              <div class="preview-card__photo">
-                <img v-if="tm.avatar" :src="resolveAvatar(tm.avatar)" :alt="tm.name" />
-                <div v-else class="preview-no-img">暂无照片</div>
-              </div>
-              <div class="preview-card__meta">
-                <div class="preview-name">{{ tm.name || '姓名' }}</div>
-                <div class="preview-role">{{ tm.role || '职务' }}</div>
-              </div>
-              <div class="preview-card__tag">点击查看履历</div>
-            </div>
-          </div>
-        </div>
-
-        <!-- 履历弹窗 1:1 预览 Dialog -->
-        <el-dialog
-          v-model="previewModalOpen"
-          :title="`高管履历详情 - ${previewMember?.name || ''}`"
-          width="680px"
-          destroy-on-close
-        >
-          <div v-if="previewMember" class="bio-modal-preview">
-            <div class="bio-modal-photo">
-              <img v-if="previewMember.avatar" :src="resolveAvatar(previewMember.avatar)" :alt="previewMember.name" />
-              <div v-else class="preview-no-img">暂无头像</div>
-            </div>
-            <div class="bio-modal-content">
-              <h3 class="bio-modal-name">{{ previewMember.name }}</h3>
-              <p class="bio-modal-role">{{ previewMember.role }}</p>
-              <div class="bio-modal-body">
-                <p
-                  v-for="(p, pIdx) in (previewMember.bioText || '').split(/\n+/).filter(Boolean)"
-                  :key="pIdx"
-                >
-                  {{ p }}
-                </p>
-                <p v-if="!(previewMember.bioText || '').trim()" style="color: #94a3b8; font-style: italic;">
-                  暂无履历介绍文案
-                </p>
-              </div>
-            </div>
-          </div>
-        </el-dialog>
-      </el-tab-pane>
-
-      <!-- Tab 3: 资料共享 & 客户成功故事 -->
-      <el-tab-pane label="3. 资料库 & 客户成功故事" name="resources">
-        <el-alert
-          type="info"
-          :closable="false"
-          show-icon
-          style="margin-bottom: 16px"
-          title="资料库与客户故事说明：资料卡片直接展示在官网「关于我们 - 资料共享」子页签；下方的 2×2 客户成功故事视频卡片展示在官网「客户案例」页底部。修改后直接点击右上角「保存草稿」或「发布上线」即可同步更新。"
-        />
-
-        <el-form label-width="140px" class="form" style="margin-bottom: 14px">
-          <el-form-item label="资料库专区大标题">
-            <el-input v-model="form.resourcesTitle" maxlength="60" style="width: 320px" placeholder="资料库" />
-          </el-form-item>
-        </el-form>
-
-        <h3 class="sec-h">资料共享</h3>
-        <div v-for="(res, rIdx) in form.resources" :key="rIdx" class="card-box">
-          <div class="row-inline">
-            <el-select v-model="res.category" style="width: 130px">
-              <el-option label="企业资料" value="企业资料" />
-              <el-option label="客户视频" value="客户视频" />
-              <el-option label="行业报告" value="行业报告" />
-              <el-option label="ESG" value="ESG" />
-            </el-select>
-            <el-input v-model="res.title" placeholder="资料卡片标题" style="width: 220px" />
-            <el-input v-model="res.logoText" placeholder="封面大字或品牌名" style="width: 200px" />
-            <el-input v-model="res.url" placeholder="下载链接或视频 URL" style="flex: 1" />
-            <el-button link type="danger" @click="form.resources.splice(rIdx, 1)">删除</el-button>
-          </div>
-        </div>
-        <el-button
-          size="small"
-          @click="
-            form.resources.push({
-              category: '企业资料',
-              title: '',
-              logoText: '',
-              logoColor: '#4c2ce6',
-              url: '',
-              isVideo: false,
-            })
-          "
-        >
-          + 添加资料卡片
-        </el-button>
 
         <el-divider />
-        <h3 class="sec-h">客户案例页底部「客户成功故事」2×2 视频证言卡片</h3>
-        <div v-for="(st, sIdx) in form.customerStories" :key="sIdx" class="card-box">
-          <div class="row-inline">
-            <el-input v-model="st.company" placeholder="公司简称" style="width: 160px" />
-            <el-input v-model="st.author" placeholder="受访人姓名与职务" style="width: 280px" />
-            <el-input v-model="st.logoText" placeholder="右下角品牌 Logo 文字" style="width: 180px" />
-            <el-button link type="danger" @click="form.customerStories.splice(sIdx, 1)">删除</el-button>
-          </div>
-          <el-input v-model="st.quote" placeholder="客户证言引言文案" style="margin-bottom: 8px" />
-          <el-input v-model="st.videoUrl" placeholder="点击播放按钮弹出的视频 URL（MP4）" />
+        <div class="tab-toolbar">
+          <strong>热招职位列表</strong>
+          <el-button type="primary" size="small" :disabled="form.jobOpenings.length >= 20" @click="addJobOpening">+ 添加招聘职位</el-button>
         </div>
-        <el-button
-          size="small"
-          @click="form.customerStories.push({ quote: '', author: '', company: '', logoText: '', videoUrl: '' })"
-        >
-          + 添加客户成功故事
-        </el-button>
-      </el-tab-pane>
-
-      <!-- Tab 4: 加入我们 & 使命愿景价值观 -->
-      <el-tab-pane label="4. 加入我们 & 使命/愿景/5大价值观" name="join">
-        <el-alert
-          type="info"
-          :closable="false"
-          show-icon
-          style="margin-bottom: 16px"
-          title="加入我们与企业文化说明：本页配置的招聘海报、企业使命、愿景以及 5 大核心价值观，展示在官网「关于我们 - 加入我们」页面。修改后直接点击右上角「保存草稿」或「发布上线」即刻生效。"
-        />
-        <el-form label-width="140px" class="form">
-          <el-form-item label="招聘横幅标题">
-            <el-input v-model="form.joinTitle" maxlength="60" placeholder="期待您的加入" />
-          </el-form-item>
-          <el-form-item label="招聘按钮文字">
-            <el-input v-model="form.joinButtonText" maxlength="20" style="width: 220px" placeholder="查看职位" />
-          </el-form-item>
-          <el-form-item label="招聘跳转链接">
-            <el-input v-model="form.joinUrl" placeholder="选填外部招聘门户 URL，留空则唤起职位投递弹窗" />
-          </el-form-item>
-          <el-form-item label="企业使命">
-            <el-input v-model="form.mission" maxlength="200" />
-          </el-form-item>
-          <el-form-item label="企业愿景">
-            <el-input v-model="form.vision" maxlength="200" />
-          </el-form-item>
-        </el-form>
-
-        <h3 class="sec-h">核心价值观</h3>
-        <div v-for="(val, vIdx) in form.values" :key="vIdx" class="card-box">
-          <div class="card-box__head">
-            <el-input v-model="val.title" placeholder="价值观名称（如：主人翁精神）" style="width: 240px" />
-            <el-button link type="danger" @click="form.values.splice(vIdx, 1)">删除</el-button>
+        <div v-for="(job, jIdx) in form.jobOpenings" :key="job.key || `job-${jIdx}`" class="card-row">
+          <div class="card-row__head">
+            <strong>岗位 #{{ jIdx + 1 }}：{{ job.title || '未命名岗位' }}</strong>
+            <div class="row-actions">
+              <el-button size="small" :disabled="jIdx === 0" @click="moveJob(jIdx, -1)">上移</el-button>
+              <el-button size="small" :disabled="jIdx === form.jobOpenings.length - 1" @click="moveJob(jIdx, 1)">下移</el-button>
+              <el-button link type="danger" @click="form.jobOpenings.splice(jIdx, 1)">删除</el-button>
+            </div>
           </div>
-          <el-input v-model="val.linesText" type="textarea" :rows="3" placeholder="每行一条诠释说明" />
+          <el-form label-width="100px">
+            <el-row :gutter="12">
+              <el-col :span="14">
+                <el-form-item label="职位名称" required>
+                  <el-input v-model="job.title" maxlength="60" show-word-limit placeholder="如：高级 Java 开发工程师" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="10">
+                <el-form-item label="工作地点">
+                  <el-input v-model="job.location" maxlength="60" placeholder="如：珠海 / 上海" />
+                </el-form-item>
+              </el-col>
+            </el-row>
+            <el-form-item label="职位图标/图片">
+              <div class="pick-row">
+                <IconPickerSelect v-model="job.icon" :options="JOB_ICON_PICKER_OPTIONS" compact />
+                <img v-if="job.iconImage" :src="adminMediaPreviewUrl(job.iconImage)" alt="职位自定义图片" class="mini-icon-thumb" />
+                <el-button size="small" @click="openPicker(`job-img-${jIdx}`, 'IMAGE')">
+                  {{ job.iconImage ? '更换自定义图片' : '上传自定义图片' }}
+                </el-button>
+                <el-button v-if="job.iconImage" size="small" link type="danger" @click="job.iconImage = ''">清除图片</el-button>
+              </div>
+            </el-form-item>
+            <el-form-item label="岗位职责">
+              <el-input v-model="job.dutiesText" type="textarea" :rows="3" placeholder="每行一条职责" />
+            </el-form-item>
+            <el-form-item label="职位要求">
+              <el-input v-model="job.requirementsText" type="textarea" :rows="3" placeholder="每行一条要求" />
+            </el-form-item>
+          </el-form>
         </div>
-        <el-button size="small" @click="form.values.push({ title: '', linesText: '' })">
-          + 添加核心价值观
-        </el-button>
-      </el-tab-pane>
-
-      <!-- Tab 5: 发展历程 & 荣誉资质 & 全国网点 -->
-      <el-tab-pane label="5. 发展历程 & 荣誉资质 & 全国办公网点" name="milestones">
-        <el-alert
-          type="info"
-          :closable="false"
-          show-icon
-          style="margin-bottom: 16px"
-          title="发展历程、荣誉资质与全国网点说明：可分别开关各模块显隐，修改后点击右上角「保存草稿」或「发布上线」即刻生效。"
-        />
-
-        <el-form label-width="150px" class="form" style="margin-bottom: 16px">
-          <el-form-item label="启用发展历程模块">
-            <el-switch v-model="form.showMilestones" active-text="显示发展历程" inactive-text="隐藏此模块" />
-          </el-form-item>
-        </el-form>
-
-        <template v-if="form.showMilestones">
-          <h3 class="sec-h">发展历程时间轴节点</h3>
-          <div v-for="(item, index) in form.milestones" :key="index" class="row-inline">
-            <el-input v-model="item.year" maxlength="4" placeholder="年份(2022)" style="width: 110px" />
-            <el-input v-model="item.title" maxlength="50" placeholder="节点主事件" style="width: 240px" />
-            <el-input v-model="item.description" maxlength="300" placeholder="多条事件可用分号 ； 分隔" style="flex: 1" />
-            <el-button link type="danger" @click="form.milestones.splice(index, 1)">删除</el-button>
-          </div>
-          <el-button size="small" @click="addMilestone">+ 添加发展历程</el-button>
-        </template>
 
         <el-divider />
-
-        <el-form label-width="150px" class="form" style="margin-bottom: 16px">
-          <el-form-item label="启用荣誉资质模块">
-            <el-switch v-model="form.showQualifications" active-text="显示荣誉与资质" inactive-text="隐藏此模块" />
-          </el-form-item>
-        </el-form>
-
-        <template v-if="form.showQualifications">
-          <h3 class="sec-h">荣誉与资质认证列表</h3>
-          <div v-for="(q, qIdx) in form.qualifications" :key="qIdx" class="card-box">
-            <div class="row-inline">
-              <el-input v-model="q.name" placeholder="荣誉/资质名称（如：高新技术企业）" style="width: 240px" />
-              <el-input v-model="q.description" placeholder="描述（如：2021 年认定。）" style="flex: 1" />
-              <el-button link type="danger" @click="form.qualifications.splice(qIdx, 1)">删除</el-button>
-            </div>
-            <div class="row-inline">
-              <el-input v-model="q.imageUrl" placeholder="证书/徽章图片 URL（选填）" style="flex: 1" />
-              <el-button size="small" @click="openMediaPicker(`qual-img-${qIdx}`, 'IMAGE')">选择素材</el-button>
-              <el-button v-if="q.imageUrl" size="small" link type="danger" @click="q.imageUrl = ''">清除</el-button>
-            </div>
-            <div v-if="q.imageUrl" style="margin-top: 6px">
-              <img :src="q.imageUrl" style="max-height: 80px; border-radius: 4px; border: 1px solid #ddd" />
-            </div>
+        <div class="tab-toolbar">
+          <strong>底部工作地点展示图片</strong>
+          <el-button size="small" link type="primary" @click="activeTab = 'offices'">管理城市列表 →</el-button>
+        </div>
+        <p class="muted" style="margin: -4px 0 10px">
+          对应官网「招贤纳士」页面最底部按城市切换的工作地点实景大图，直接展示上传的原图。
+        </p>
+        <div v-if="form.offices.length > 0" class="workplace-img-list">
+          <div v-for="(off, oIdx) in form.offices" :key="`wp-${oIdx}`" class="workplace-img-row">
+            <span class="workplace-img-city">{{ off.city || `城市 #${oIdx + 1}` }}</span>
+            <img
+              v-if="off.workplaceImage || off.image"
+              :src="adminMediaPreviewUrl(off.workplaceImage || off.image)"
+              :alt="off.city || '工作地点'"
+              class="workplace-thumb"
+            />
+            <span v-else class="muted">未设置图片</span>
+            <el-button size="small" @click="openPicker(`workplace-${oIdx}`, 'IMAGE')">从素材中心选择图片</el-button>
+            <el-button v-if="off.workplaceImage" size="small" link type="danger" @click="off.workplaceImage = ''">清除</el-button>
           </div>
-          <el-button size="small" @click="form.qualifications.push({ name: '', description: '', imageUrl: '' })">
-            + 添加荣誉与资质
-          </el-button>
-        </template>
-
-        <el-divider />
-
-        <el-form label-width="150px" class="form" style="margin-bottom: 16px">
-          <el-form-item label="启用全国网点模块">
-            <el-switch v-model="form.showOffices" active-text="显示全国网点" inactive-text="隐藏此模块" />
-          </el-form-item>
-        </el-form>
-
-        <template v-if="form.showOffices">
-          <h3 class="sec-h">全国办公网点列表</h3>
-          <div v-for="(off, oIdx) in form.offices" :key="oIdx" class="card-box">
-            <div class="row-inline">
-              <el-input v-model="off.city" placeholder="城市名称（如：北京（总部））" style="width: 170px" />
-              <el-input v-model="off.phone" placeholder="联系电话（选填）" style="width: 160px" />
-              <el-input v-model="off.address" placeholder="详细办公地址" style="flex: 1" />
-              <el-button link type="danger" @click="form.offices.splice(oIdx, 1)">删除</el-button>
-            </div>
-            <div class="row-inline">
-              <el-input v-model="off.image" placeholder="办公大楼实景照片 URL（选填）" style="flex: 1" />
-              <span>地图横坐标 X(%)：</span>
-              <el-input-number v-model="off.mapX" :min="10" :max="90" size="small" />
-              <span>纵坐标 Y(%)：</span>
-              <el-input-number v-model="off.mapY" :min="10" :max="90" size="small" />
-            </div>
-          </div>
-          <el-button
-            size="small"
-            @click="form.offices.push({ city: '', phone: '', address: '', image: '', mapX: 65, mapY: 50 })"
-          >
-            + 添加城市办公网点
-          </el-button>
-        </template>
+        </div>
+        <p v-else class="muted">暂无分支城市，请先在「4. 全国网点与地图」中添加城市。</p>
       </el-tab-pane>
     </el-tabs>
 
@@ -949,286 +1194,153 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.form {
-  max-width: 780px;
+.tab-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
 }
-.form :deep(.el-form-item__label) {
-  white-space: nowrap;
+
+.row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
-.sec-h {
-  font-size: 14.5px;
-  margin: 12px 0;
+
+.pick-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
-.card-box {
+
+.thumb {
+  width: 72px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--a-border);
+}
+
+.muted {
+  font-size: 12px;
+  color: var(--a-text-muted);
+}
+
+.body-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.split-body {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+@media (max-width: 960px) {
+  .split-body {
+    grid-template-columns: 1fr;
+  }
+}
+
+.split-preview {
+  border: 1px solid var(--a-border);
+  border-radius: 6px;
+  overflow: hidden;
+  max-height: 280px;
+  display: flex;
+  flex-direction: column;
+}
+
+.split-preview__head {
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--a-brand);
+  background: var(--a-brand-soft);
+  border-bottom: 1px solid var(--a-border);
+}
+
+.split-preview__inner {
+  padding: 12px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.card-row {
   border: 1px solid var(--a-border);
   border-radius: 10px;
   padding: 14px;
   margin-bottom: 12px;
   background: #fafbfe;
 }
-.card-box__head {
+
+.card-row__head {
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  justify-content: space-between;
   margin-bottom: 10px;
 }
-.row-inline {
+
+.welfare-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.welfare-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 10px;
   flex-wrap: wrap;
 }
 
-/* Team Member Edit Cards */
-.team-cards-list {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.team-member-edit-card {
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
+.mini-icon-thumb {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+  border-radius: 6px;
+  border: 1px solid var(--a-border);
   background: #ffffff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-  overflow: hidden;
+  padding: 2px;
 }
-.team-card-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 10px 16px;
-  background: #f8fafc;
-  border-bottom: 1px solid #e2e8f0;
-}
-.team-card-header__title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.team-card-header__title .badge {
-  background: #4f46e5;
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  padding: 2px 7px;
-  border-radius: 10px;
-}
-.team-card-header__title .sub-role {
-  color: #64748b;
-  font-size: 13px;
-}
-.team-card-header__actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.team-card-body {
-  display: flex;
-  gap: 20px;
-  padding: 16px;
-}
-.avatar-col {
-  width: 140px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  flex-shrink: 0;
-}
-.avatar-preview-box {
-  width: 120px;
-  height: 150px;
-  border-radius: 8px;
-  background: #f1f5f9;
-  border: 1px dashed #cbd5e1;
-  position: relative;
-  overflow: hidden;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.avatar-preview-box:hover .avatar-hover-mask {
-  opacity: 1;
-}
-.avatar-hover-mask {
-  position: absolute;
-  inset: 0;
-  background: rgba(15, 23, 42, 0.6);
-  color: #fff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  font-weight: 500;
-  opacity: 0;
-  transition: opacity 0.2s;
-}
-.avatar-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.avatar-placeholder {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  color: #94a3b8;
-  font-size: 12px;
-  gap: 4px;
-}
-.avatar-placeholder__icon {
-  font-size: 24px;
-  line-height: 1;
-}
-.avatar-actions {
-  margin-top: 8px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.avatar-hint {
-  font-size: 11px;
-  color: #94a3b8;
-  text-align: center;
-  margin-top: 6px;
-  line-height: 1.3;
-}
-.info-col {
-  flex: 1;
+
+.workplace-img-list {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
-.bio-box {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.bio-label {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 12.5px;
-  color: #475569;
-}
 
-/* Team Live Preview */
-.team-live-preview {
-  margin-top: 16px;
-  padding: 24px;
-  background: #f8fafc;
-  border-radius: 12px;
-  border: 1px solid #e2e8f0;
-}
-.preview-title {
-  text-align: center;
-  font-size: 24px;
-  font-weight: 700;
-  color: #0f172a;
-  margin: 0 0 24px 0;
-}
-.preview-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 20px;
-}
-.preview-card {
-  background: #ffffff;
-  border-radius: 10px;
-  overflow: hidden;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
-  cursor: pointer;
-  transition: transform 0.2s, box-shadow 0.2s;
-  position: relative;
-  border: 1px solid #e2e8f0;
-}
-.preview-card:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 10px 20px rgba(0, 0, 0, 0.1);
-}
-.preview-card__photo {
-  width: 100%;
-  aspect-ratio: 4 / 4.6;
-  background: #1e293b;
-  overflow: hidden;
-}
-.preview-card__photo img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-.preview-no-img {
-  width: 100%;
-  height: 100%;
+.workplace-img-row {
   display: flex;
   align-items: center;
-  justify-content: center;
-  color: #94a3b8;
-  font-size: 13px;
-}
-.preview-card__meta {
-  padding: 14px;
-  text-align: center;
-}
-.preview-name {
-  font-size: 16px;
-  font-weight: 700;
-  color: #0f172a;
-  margin-bottom: 4px;
-}
-.preview-role {
-  font-size: 12.5px;
-  color: #64748b;
-}
-.preview-card__tag {
-  background: #eff6ff;
-  color: #3b82f6;
-  font-size: 11px;
-  text-align: center;
-  padding: 5px 0;
-  border-top: 1px solid #e2e8f0;
-  font-weight: 500;
-}
-
-/* Bio Modal Preview */
-.bio-modal-preview {
-  display: flex;
-  gap: 24px;
-}
-.bio-modal-photo {
-  width: 180px;
-  height: 225px;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid var(--a-border);
   border-radius: 8px;
-  background: #1e293b;
-  overflow: hidden;
-  flex-shrink: 0;
+  background: #fafbfe;
 }
-.bio-modal-photo img {
-  width: 100%;
-  height: 100%;
+
+.workplace-img-city {
+  min-width: 110px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--a-text);
+}
+
+.workplace-thumb {
+  width: 96px;
+  height: 54px;
   object-fit: cover;
-}
-.bio-modal-content {
-  flex: 1;
-}
-.bio-modal-name {
-  font-size: 22px;
-  font-weight: 700;
-  color: #0f172a;
-  margin: 0 0 6px 0;
-}
-.bio-modal-role {
-  font-size: 14px;
-  color: #4f46e5;
-  font-weight: 500;
-  margin: 0 0 16px 0;
-}
-.bio-modal-body p {
-  font-size: 13.5px;
-  line-height: 1.7;
-  color: #334155;
-  margin: 0 0 10px 0;
+  border-radius: 6px;
+  border: 1px solid var(--a-border);
+  background: #ffffff;
 }
 </style>

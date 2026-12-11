@@ -1,5 +1,6 @@
 import { onBeforeUnmount, ref } from 'vue'
 import { getSite } from '@/api/public'
+import { isDraftPreviewMode } from '@/composables/previewMode'
 import type { PageHeroConfig, SiteConfig } from '@/data/types'
 
 let cachedSitePromise: Promise<SiteConfig> | null = null
@@ -7,10 +8,12 @@ let inFlightForcePromise: Promise<SiteConfig> | null = null
 let lastRefreshAt = 0
 const siteListeners = new Set<(site: SiteConfig | null) => void>()
 
-export async function getCachedSiteStrict(forceRefresh = false): Promise<SiteConfig> {
-  if (forceRefresh) {
-    if (inFlightForcePromise) return inFlightForcePromise
-    if (Date.now() - lastRefreshAt < 1000 && cachedSitePromise) {
+export async function getCachedSiteStrict(forceRefresh = false, bypassThrottle = false): Promise<SiteConfig> {
+  const draft = isDraftPreviewMode()
+  const effectiveBypass = bypassThrottle || draft
+  if (forceRefresh || draft) {
+    if (inFlightForcePromise && !effectiveBypass) return inFlightForcePromise
+    if (!effectiveBypass && Date.now() - lastRefreshAt < 1000 && cachedSitePromise) {
       return cachedSitePromise
     }
     const req = getSite()
@@ -42,19 +45,21 @@ export async function getCachedSiteStrict(forceRefresh = false): Promise<SiteCon
   return cachedSitePromise
 }
 
-export function getCachedSite(forceRefresh = false): Promise<SiteConfig | null> {
-  return getCachedSiteStrict(forceRefresh).catch(() => null)
+export function getCachedSite(forceRefresh = false, bypassThrottle = false): Promise<SiteConfig | null> {
+  return getCachedSiteStrict(forceRefresh, bypassThrottle).catch(() => null)
 }
 
-export async function refreshCachedSite(): Promise<SiteConfig | null> {
-  return getCachedSite(true)
+export async function refreshCachedSite(bypassThrottle = false): Promise<SiteConfig | null> {
+  return getCachedSite(true, bypassThrottle)
 }
 
 export function usePageHero(pageKey: 'news' | 'cases' | 'products' | 'solutions') {
   const hero = ref<PageHeroConfig | null>(null)
+  const site = ref<SiteConfig | null>(null)
 
-  const applySite = (site: SiteConfig | null) => {
-    hero.value = site?.pageHeroes?.[pageKey] ?? null
+  const applySite = (nextSite: SiteConfig | null) => {
+    site.value = nextSite
+    hero.value = nextSite?.pageHeroes?.[pageKey] ?? null
   }
 
   siteListeners.add(applySite)
@@ -66,9 +71,10 @@ export function usePageHero(pageKey: 'news' | 'cases' | 'products' | 'solutions'
 
   return {
     hero,
-    refreshHero: async () => {
-      const site = await refreshCachedSite()
-      applySite(site)
+    site,
+    refreshHero: async (bypassThrottle = true) => {
+      const refreshed = await refreshCachedSite(bypassThrottle)
+      applySite(refreshed)
     },
   }
 }

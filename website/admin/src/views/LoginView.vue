@@ -14,6 +14,15 @@ const showPassword = ref(false)
 const submitting = ref(false)
 const errorText = ref('')
 
+function resolveSafeRedirect(raw: unknown): string {
+  if (typeof raw !== 'string') return '/dashboard'
+  const trimmed = raw.trim()
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/login')) {
+    return '/dashboard'
+  }
+  return trimmed
+}
+
 async function submit() {
   if (submitting.value) return
   errorText.value = ''
@@ -24,8 +33,7 @@ async function submit() {
   submitting.value = true
   try {
     await login(form.value.username.trim(), form.value.password)
-    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/dashboard'
-    await router.replace(redirect)
+    await router.replace(resolveSafeRedirect(route.query.redirect))
   } catch (error) {
     const apiError = error instanceof ApiError ? error : null
     errorText.value = apiError?.message ?? '登录失败，请稍后重试'
@@ -43,36 +51,58 @@ async function submit() {
     <div class="login__glow" aria-hidden="true"></div>
     <div class="panel">
       <div class="brand">
-        <span class="logo">G</span>
+        <span class="logo">鑫</span>
         <div>
-          <p class="brand-name">官网内容管理与可视化中台</p>
-          <p class="brand-sub">Enterprise CMS & Visual Live Studio</p>
+          <p class="brand-name">鑫链科技 · 官网管理中心</p>
+          <p class="brand-sub">Xinlian Official Website CMS</p>
         </div>
       </div>
 
-      <h1>欢迎登录管理后台</h1>
+      <h1>欢迎登录官网管理中心</h1>
 
       <form class="form" @submit.prevent="submit">
-        <label class="field">
-          <span>管理员 / 编辑账号</span>
-          <input v-model="form.username" autocomplete="username" placeholder="请输入登录账号" />
-        </label>
-        <label class="field">
-          <span>安全密码</span>
+        <div class="field">
+          <label for="login-username">管理员 / 编辑账号</label>
+          <input
+            id="login-username"
+            v-model="form.username"
+            name="username"
+            type="text"
+            autocomplete="username"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            enterkeyhint="next"
+            required
+            placeholder="请输入登录账号"
+          />
+        </div>
+        <div class="field">
+          <label for="login-password">安全密码</label>
           <div class="pwd-wrap">
             <input
+              id="login-password"
               v-model="form.password"
+              name="password"
               :type="showPassword ? 'text' : 'password'"
               autocomplete="current-password"
+              enterkeyhint="done"
+              required
               placeholder="请输入登录密码"
             />
-            <button type="button" class="pwd-toggle" @click="showPassword = !showPassword">
+            <button
+              type="button"
+              class="pwd-toggle"
+              :aria-pressed="showPassword"
+              :aria-label="showPassword ? '隐藏密码' : '显示密码'"
+              @click="showPassword = !showPassword"
+            >
               {{ showPassword ? '隐藏' : '显示' }}
             </button>
           </div>
-        </label>
+        </div>
 
-        <p v-if="errorText" class="error">{{ errorText }}</p>
+        <p v-if="errorText" class="error" role="alert">{{ errorText }}</p>
 
         <button type="submit" class="submit" :disabled="submitting">
           {{ submitting ? '安全验证登录中...' : '立即登录控制台' }}
@@ -80,7 +110,7 @@ async function submit() {
       </form>
 
       <p class="hint">
-        账号由系统管理员统一分配（ADMIN 管理员 / EDITOR 内容编辑）。连续输错密码将触发防暴力破解保护。
+        账号由系统管理员统一分配，连续输错密码将触发防暴力破解保护。
       </p>
     </div>
   </div>
@@ -93,7 +123,7 @@ async function submit() {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle at 20% 20%, #1d1848 0%, #0b0d17 65%);
+  background: radial-gradient(circle at 20% 20%, #172554 0%, #0b1220 65%);
   padding: 24px;
   overflow: hidden;
 }
@@ -103,7 +133,7 @@ async function submit() {
   width: 520px;
   height: 520px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(91, 75, 232, 0.32) 0%, transparent 70%);
+  background: radial-gradient(circle, rgba(37, 99, 235, 0.32) 0%, transparent 70%);
   top: -120px;
   right: -80px;
   pointer-events: none;
@@ -132,33 +162,33 @@ async function submit() {
   width: 40px;
   height: 40px;
   border-radius: 11px;
-  background: linear-gradient(135deg, #7c3aed 0%, #5b4be8 100%);
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
   color: #ffffff;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-size: 18px;
   font-weight: 800;
-  box-shadow: 0 8px 20px rgba(91, 75, 232, 0.35);
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.32);
 }
 
 .brand-name {
   font-size: 15px;
   font-weight: 700;
-  color: #101014;
+  color: #0f172a;
   margin: 0;
 }
 
 .brand-sub {
   font-size: 12px;
-  color: #6b7280;
+  color: #64748b;
   margin: 2px 0 0;
 }
 
 h1 {
   font-size: 20px;
   font-weight: 700;
-  color: #101014;
+  color: #0f172a;
   margin: 0 0 20px;
 }
 
@@ -174,24 +204,24 @@ h1 {
   gap: 6px;
   font-size: 13px;
   font-weight: 600;
-  color: #374151;
+  color: #334155;
 }
 
 .field input {
   height: 42px;
   width: 100%;
-  border: 1px solid #d1d5db;
+  border: 1px solid #cbd5e1;
   border-radius: 10px;
   padding: 0 14px;
   font-size: 14px;
-  color: #111827;
+  color: #0f172a;
   outline: none;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .field input:focus {
-  border-color: #5b4be8;
-  box-shadow: 0 0 0 3px rgba(91, 75, 232, 0.14);
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
 }
 
 .pwd-wrap {
@@ -206,7 +236,7 @@ h1 {
   border: none;
   background: none;
   font-size: 12px;
-  color: #5b4be8;
+  color: #2563eb;
   cursor: pointer;
 }
 
@@ -223,19 +253,19 @@ h1 {
   height: 44px;
   border: none;
   border-radius: 10px;
-  background: linear-gradient(135deg, #6366f1 0%, #5b4be8 100%);
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
   color: #fff;
   font-size: 15px;
   font-weight: 600;
   cursor: pointer;
   margin-top: 6px;
-  box-shadow: 0 10px 24px rgba(91, 75, 232, 0.3);
+  box-shadow: 0 10px 24px rgba(37, 99, 235, 0.28);
   transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
 
 .submit:hover:not(:disabled) {
   transform: translateY(-1px);
-  box-shadow: 0 14px 28px rgba(91, 75, 232, 0.42);
+  box-shadow: 0 14px 28px rgba(37, 99, 235, 0.38);
 }
 
 .submit:disabled {
@@ -246,7 +276,7 @@ h1 {
 .hint {
   margin-top: 22px;
   font-size: 12px;
-  color: #6b7280;
+  color: #64748b;
   line-height: 1.6;
 }
 </style>

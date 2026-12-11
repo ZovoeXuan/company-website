@@ -1,4 +1,5 @@
 const BASE = import.meta.env.VITE_API_BASE ?? ''
+const ADMIN_BASE = (import.meta.env.BASE_URL || '/admin/').replace(/\/+$/, '')
 
 export interface FieldErrorItem {
   field: string
@@ -21,25 +22,34 @@ export class ApiError extends Error {
 }
 
 let csrfToken: string | null = null
+let csrfInFlight: Promise<string> | null = null
 
 export async function ensureCsrf(): Promise<string> {
   if (csrfToken) return csrfToken
-  const response = await fetch(`${BASE}/api/admin/auth/csrf`, {
-    credentials: 'include',
-    cache: 'no-store',
-    headers: { Accept: 'application/json' },
+  if (csrfInFlight) return csrfInFlight
+  csrfInFlight = (async () => {
+    const response = await fetch(`${BASE}/api/admin/auth/csrf`, {
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    })
+    const body = await response.json().catch(() => null)
+    if (!response.ok || body?.code !== 'OK') {
+      throw new ApiError(response.status, body?.code ?? 'CSRF_UNAVAILABLE', '无法获取请求令牌')
+    }
+    const token = body.data?.token ?? null
+    if (!token) throw new ApiError(500, 'CSRF_UNAVAILABLE', '请求令牌为空')
+    csrfToken = token
+    return token
+  })().finally(() => {
+    csrfInFlight = null
   })
-  const body = await response.json().catch(() => null)
-  if (!response.ok || body?.code !== 'OK') {
-    throw new ApiError(response.status, body?.code ?? 'CSRF_UNAVAILABLE', '无法获取请求令牌')
-  }
-  csrfToken = body.data?.token ?? null
-  if (!csrfToken) throw new ApiError(500, 'CSRF_UNAVAILABLE', '请求令牌为空')
-  return csrfToken
+  return csrfInFlight
 }
 
 export function clearCsrf() {
   csrfToken = null
+  csrfInFlight = null
 }
 
 interface RequestOptions {
@@ -48,8 +58,7 @@ interface RequestOptions {
   form?: Record<string, string>
 }
 
-export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const method = options.method ?? 'GET'
+async function execFetch(path: string, method: string, options: RequestOptions): Promise<Response> {
   const headers: Record<string, string> = { Accept: 'application/json' }
   let payload: BodyInit | undefined
 
@@ -65,13 +74,29 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     headers['X-CSRF-TOKEN'] = await ensureCsrf()
   }
 
-  const response = await fetch(`${BASE}${path}`, {
+  return fetch(`${BASE}${path}`, {
     method,
     headers,
     body: payload,
     credentials: 'include',
     cache: 'no-store',
   })
+}
+
+export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const method = options.method ?? 'GET'
+  let response = await execFetch(path, method, options)
+
+  // 遇到 403 且为 CSRF 失效时，自动刷新令牌并静默重试一次
+  if (response.status === 403 && method !== 'GET') {
+    const cloneBody = await response.clone().json().catch(() => null)
+    if (!cloneBody || cloneBody.code === 'CSRF_INVALID' || cloneBody.code === 'FORBIDDEN') {
+      clearCsrf()
+      if (cloneBody?.code === 'CSRF_INVALID') {
+        response = await execFetch(path, method, options)
+      }
+    }
+  }
 
   if (response.status === 401 || response.status === 403) {
     clearCsrf()
@@ -82,13 +107,23 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 
 /** multipart 上传：浏览器自动设置 boundary，不能手动指定 Content-Type。 */
 export async function upload<T>(path: string, formData: FormData): Promise<T> {
-  const response = await fetch(`${BASE}${path}`, {
-    method: 'POST',
-    headers: { Accept: 'application/json', 'X-CSRF-TOKEN': await ensureCsrf() },
-    body: formData,
-    credentials: 'include',
-    cache: 'no-store',
-  })
+  const doUpload = async () =>
+    fetch(`${BASE}${path}`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'X-CSRF-TOKEN': await ensureCsrf() },
+      body: formData,
+      credentials: 'include',
+      cache: 'no-store',
+    })
+
+  let response = await doUpload()
+  if (response.status === 403) {
+    const cloneBody = await response.clone().json().catch(() => null)
+    clearCsrf()
+    if (cloneBody?.code === 'CSRF_INVALID') {
+      response = await doUpload()
+    }
+  }
   if (response.status === 401 || response.status === 403) {
     clearCsrf()
   }
@@ -112,8 +147,11 @@ async function handle<T>(response: Response, path = ''): Promise<T> {
       !path.includes('/api/admin/auth/login') &&
       !window.location.pathname.endsWith('/login')
     ) {
-      const currentPath = window.location.pathname.replace(/^\/admin/, '') + window.location.search
-      window.location.href = `/admin/login?redirect=${encodeURIComponent(currentPath)}`
+      const stripPrefix = ADMIN_BASE && window.location.pathname.startsWith(ADMIN_BASE)
+        ? window.location.pathname.slice(ADMIN_BASE.length) || '/'
+        : window.location.pathname
+      const currentPath = stripPrefix + window.location.search
+      window.location.href = `${ADMIN_BASE}/login?redirect=${encodeURIComponent(currentPath)}`
     }
     throw new ApiError(
       response.status,

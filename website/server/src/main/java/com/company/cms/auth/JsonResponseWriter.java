@@ -40,8 +40,6 @@ public class JsonResponseWriter {
     public void writeRetryAfter(HttpServletResponse response, HttpServletRequest request,
                                 long seconds) throws IOException {
         response.setHeader("Retry-After", String.valueOf(seconds));
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("retryAfterSeconds", seconds);
         write(response, request, ErrorCode.RATE_LIMITED.status().value(),
                 ApiResponse.failure(ErrorCode.RATE_LIMITED,
                         "登录尝试过于频繁，请 " + seconds + " 秒后再试", null,

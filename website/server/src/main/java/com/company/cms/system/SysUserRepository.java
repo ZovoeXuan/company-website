@@ -26,7 +26,7 @@ public class SysUserRepository {
             RoleCode.valueOf(rs.getString("role_code")),
             rs.getInt("enabled") == 1,
             rs.getInt("lock_version"),
-            rs.getTimestamp("last_login_at") == null ? null : rs.getTimestamp("last_login_at").toLocalDateTime()
+            rs.getObject("last_login_at", java.time.LocalDateTime.class)
     );
 
     private final JdbcTemplate jdbc;
@@ -111,14 +111,13 @@ public class SysUserRepository {
     }
 
     /**
-     * 锁住「其他启用的管理员」集合，供并发降级/禁用时做最后管理员检查。
+     * 按 ID 升序锁定全部启用的管理员集合，避免两名管理员并发互降权/禁用时产生 AB-BA 死锁。
      * 必须在事务中调用。
      */
-    public long lockOtherEnabledAdmins(long excludeUserId) {
-        List<Long> ids = jdbc.queryForList(
-                "SELECT id FROM sys_user WHERE role_code = 'ADMIN' AND enabled = 1 AND id <> ? FOR UPDATE",
-                Long.class, excludeUserId);
-        return ids.size();
+    public List<Long> lockAllEnabledAdmins() {
+        return jdbc.queryForList(
+                "SELECT id FROM sys_user WHERE role_code = 'ADMIN' AND enabled = 1 ORDER BY id ASC FOR UPDATE",
+                Long.class);
     }
 
     public List<SysUser> findPage(String keyword, int offset, int limit) {

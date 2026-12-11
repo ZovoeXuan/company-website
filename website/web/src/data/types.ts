@@ -40,6 +40,7 @@ export interface MegaSubItem {
 
 export interface MegaColumn {
   title: string
+  url?: string
   items: MegaSubItem[]
 }
 
@@ -63,6 +64,18 @@ export interface PageHeroConfig {
   bgImage?: string
   bgVideo?: string
   overlayOpacity?: number
+}
+
+export interface SiteCustomerStory {
+  id?: string
+  caseId?: string
+  quote: string
+  author: string
+  company: string
+  logoText?: string
+  coverMediaId?: string | null
+  coverUrl?: string
+  videoUrl?: string
 }
 
 export interface PublicVersionInfo {
@@ -91,6 +104,12 @@ export interface SiteConfig {
     products?: PageHeroConfig
     solutions?: PageHeroConfig
   }
+  productsPage?: {
+    heroImage?: string
+    badges?: Array<{ key?: string; label: string }>
+    valueCards?: Array<{ key?: string; title: string; description: string }>
+  }
+  customerStories?: SiteCustomerStory[]
   contact: {
     companyName?: string
     formTitle?: string
@@ -201,9 +220,12 @@ export interface HomeCard {
   title: string
   summary: string
   cover: MediaRef | null
+  logo?: MediaRef | null
   url: string
   customerName?: string
   industry?: string
+  quoteText?: string
+  quoteAuthor?: string
   outcomes?: Array<{ displayValue: string; label: string }>
 }
 
@@ -235,6 +257,17 @@ export interface HomeNewsItem {
   cover?: MediaRef | null
 }
 
+export interface HomeFeatureSlide {
+  key: string
+  title: string
+  description: string
+  buttonText: string
+  image?: { id?: string; url: string; alt?: string } | null
+  imageUrl?: string
+  link?: HomeLink | null
+  url?: string
+}
+
 export interface HomeView {
   version: number | null
   publishedAt: string | null
@@ -248,8 +281,13 @@ export interface HomeView {
   }) | null
   showcaseStages?: HomeShowcaseStage[]
   services: (HomeBlock & { groups: HomeServiceGroup[] }) | null
+  features?: { enabled?: boolean; items: HomeFeatureSlide[] } | null
   cases: (HomeBlock & { items: HomeCard[]; moreUrl: string }) | null
-  customers: (HomeBlock & { items: HomeCustomer[] }) | null
+  customers: (HomeBlock & {
+    items: HomeCustomer[]
+    marqueeEnabled?: boolean
+    marqueeSpeed?: number
+  }) | null
   news: (HomeBlock & { mode: string; items: HomeNewsItem[]; moreUrl: string }) | null
   consultation: { title: string; subtitle: string; buttonText: string; link: HomeLink } | null
   formEnabled?: boolean
@@ -300,11 +338,14 @@ export interface ContentSummary {
   title: string
   summary: string
   cover: MediaRef | null
+  logo?: MediaRef | null
   coverAlt?: string
   categoryId: string | null
   categoryName: string | null
   industry?: string
   customerName?: string
+  quoteText?: string
+  quoteAuthor?: string
   outcomes?: OutcomeMetric[]
   displayTime?: string
 }
@@ -340,7 +381,11 @@ export interface SolutionDetail extends SolutionSummary {
   relatedCases?: CaseSummary[]
 }
 
-export interface CaseSummary extends ContentSummary {}
+export interface CaseSummary extends ContentSummary {
+  quoteText?: string
+  quoteAuthor?: string
+  videoUrl?: string
+}
 
 export interface CaseDetail extends CaseSummary {
   bodyHtml?: string
@@ -374,8 +419,12 @@ export interface AboutOfficeItem {
   phone: string
   address: string
   image?: string
+  workplaceImage?: string
   mapX?: number
   mapY?: number
+  landmark?: string
+  riverLabel?: string
+  roads?: string[]
 }
 
 export interface AboutCeoLetter {
@@ -421,6 +470,30 @@ export interface AboutQualificationItem {
   imageUrl?: string | null
 }
 
+export interface AboutCertificateItem {
+  category: string
+  title: string
+  code: string
+  mediaId?: string | number | null
+  imageUrl?: string | null
+}
+
+export interface AboutWelfareItem {
+  key: string
+  title: string
+  iconImage?: string
+}
+
+export interface AboutJobItem {
+  key: string
+  title: string
+  icon?: string
+  iconImage?: string
+  duties: string[]
+  requirements: string[]
+  location: string
+}
+
 export type LeadSourcePosition = string
 export type ContentType = 'PRODUCT' | 'SOLUTION' | 'CASE' | 'NEWS' | 'CUSTOMER' | string
 
@@ -457,8 +530,18 @@ export interface AboutPage {
   mission: string
   vision?: string
   values?: AboutValueItem[]
+  milestonesImage?: string
   milestones: Array<{ year: string; title: string; description: string; sortOrder?: number }>
   qualifications: AboutQualificationItem[]
+  certificates?: AboutCertificateItem[]
+  tabLabels?: string[]
+  welfareTitle?: string
+  welfareSubtitle?: string
+  recruitSloganTitle?: string
+  recruitSloganSubtitle?: string
+  hrEmail?: string
+  welfareItems?: AboutWelfareItem[]
+  jobOpenings?: AboutJobItem[]
   joinTitle?: string
   joinButtonText?: string
   joinUrl?: string

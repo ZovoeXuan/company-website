@@ -38,16 +38,16 @@ const accept = computed(() => {
 })
 
 const dialogTitle = computed(() =>
-  props.kind === 'VIDEO' ? '选择视频' : props.kind === 'ALL' ? '选择素材（图片/视频）' : '选择图片',
+  props.kind === 'VIDEO' ? '选择视频' : props.kind === 'ALL' ? '选择图片或视频' : '选择图片',
 )
 const uploadLabel = computed(() =>
   props.kind === 'VIDEO' ? '上传新视频' : props.kind === 'ALL' ? '上传新素材' : '上传新图片',
 )
 const hint = computed(() =>
   props.kind === 'VIDEO'
-    ? '支持 MP4、WebM 视频，单个不超过 50 MB。视频将静音循环播放。'
+    ? '支持 MP4、WebM 视频，单个不超过 50 MB，视频将静音循环播放。'
     : props.kind === 'ALL'
-    ? '支持直接拖拽文件至此上传：JPG、PNG、WebP 图片（≤5 MB）与 MP4、WebM 视频（≤50 MB）。'
+    ? '支持直接拖拽文件至此上传：JPG、PNG、WebP 图片不超过 5 MB，MP4、WebM 视频不超过 50 MB。'
     : '支持直接拖拽图片至此上传：JPG、PNG、WebP，单张不超过 5 MB。缩略图为后台鉴权地址，公开地址在发布后生效。',
 )
 
@@ -184,7 +184,7 @@ function formatSize(bytes: number) {
         type="button"
         class="item"
         :class="{ 'is-selected': String(media.id) === String(selectedId) }"
-        :title="`${media.originalName} (${formatSize(media.byteSize)})`"
+        :title="`${media.originalName} · ${formatSize(media.byteSize)}`"
         @click="choose(media)"
       >
         <video

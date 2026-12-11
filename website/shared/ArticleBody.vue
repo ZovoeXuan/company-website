@@ -26,6 +26,26 @@ const activeId = ref('')
 const lightboxUrl = ref('')
 const lightboxAlt = ref('')
 
+function normalizeSafeWidth(raw?: string | null): string {
+  if (!raw) return ''
+  const v = raw.trim().toLowerCase()
+  const pct = v.match(/^(\d{1,3})%$/)
+  if (pct) {
+    const n = Math.max(15, Math.min(100, Number(pct[1])))
+    return `${n}%`
+  }
+  const px = v.match(/^(\d{2,4})px$/)
+  if (px) {
+    const n = Math.max(120, Math.min(1000, Number(px[1])))
+    return `${n}px`
+  }
+  if (/^\d{2,4}$/.test(v)) {
+    const n = Math.max(120, Math.min(1000, Number(v)))
+    return `${n}px`
+  }
+  return ''
+}
+
 function enhanceContent() {
   const root = articleRef.value
   if (!root) return
@@ -49,7 +69,52 @@ function enhanceContent() {
     activeId.value = list[0].id
   }
 
-  // 2. 为代码块注入一键复制按钮
+  // 2. 应用受控图片/视频/图组的自定义尺寸与对齐方式（安全白名单校验）
+  const figures = Array.from(root.querySelectorAll('figure')) as HTMLElement[]
+  figures.forEach((fig) => {
+    const w = normalizeSafeWidth(fig.getAttribute('data-width'))
+    if (w) {
+      fig.style.width = w
+      fig.style.maxWidth = '100%'
+    } else {
+      fig.style.width = ''
+    }
+    const innerMedia = fig.querySelector('img, video') as HTMLElement | null
+    if (innerMedia && w) {
+      innerMedia.style.width = '100%'
+      innerMedia.style.maxWidth = '100%'
+    }
+  })
+
+  const mediaEls = Array.from(root.querySelectorAll('img, video')) as HTMLElement[]
+  mediaEls.forEach((el) => {
+    const parentFig = el.closest('figure') as HTMLElement | null
+    const ownW = normalizeSafeWidth(el.getAttribute('data-width') || el.getAttribute('width'))
+    if (parentFig) {
+      if (ownW && !parentFig.getAttribute('data-width')) {
+        parentFig.style.width = ownW
+        parentFig.style.maxWidth = '100%'
+        el.style.width = '100%'
+      } else if (parentFig.getAttribute('data-width')) {
+        el.style.width = '100%'
+      }
+      if (!parentFig.getAttribute('data-align')) {
+        const align = el.getAttribute('data-align')
+        if (align === 'left' || align === 'center' || align === 'right') {
+          parentFig.setAttribute('data-align', align)
+        }
+      }
+    } else if (ownW) {
+      el.style.width = ownW
+      el.style.maxWidth = '100%'
+    } else if (el.tagName.toLowerCase() === 'video') {
+      // 未指定宽度的视频默认按参考站 726px 居中呈现，避免强行拉满整行
+      el.style.width = '726px'
+      el.style.maxWidth = '100%'
+    }
+  })
+
+  // 3. 为代码块注入一键复制按钮
   const pres = Array.from(root.querySelectorAll('pre')) as HTMLElement[]
   pres.forEach((pre) => {
     if (pre.dataset.enhanced === '1') return
@@ -74,7 +139,7 @@ function enhanceContent() {
     pre.appendChild(btn)
   })
 
-  // 3. 为正文受控图片绑定点击放大预览
+  // 4. 为正文受控图片绑定点击放大预览
   const imgs = Array.from(root.querySelectorAll('img')) as HTMLImageElement[]
   imgs.forEach((img) => {
     if (img.dataset.enhanced === '1') return
@@ -206,28 +271,26 @@ onBeforeUnmount(() => {
 .cms-prose,
 .cms-article__prose {
   font-size: 16px;
-  line-height: 1.85;
-  color: #1e293b;
+  line-height: 2;
+  color: #333333;
   word-break: break-word;
   overflow-wrap: anywhere;
 }
 
 .cms-prose :deep(> * + *),
 .cms-article__prose :deep(> * + *) {
-  margin-top: 1.15em;
+  margin-top: 1.25em;
 }
 
 .cms-prose :deep(h2),
 .cms-article__prose :deep(h2) {
   font-size: 22px;
   font-weight: 700;
-  line-height: 1.35;
-  margin-top: 2em;
-  margin-bottom: 0.7em;
-  padding-bottom: 0.4em;
-  border-bottom: 1px solid #e2e8f0;
-  color: #0f172a;
-  letter-spacing: -0.015em;
+  line-height: 1.45;
+  margin-top: 2.1em;
+  margin-bottom: 0.75em;
+  color: #111827;
+  letter-spacing: -0.01em;
   scroll-margin-top: 96px;
 }
 
@@ -235,51 +298,142 @@ onBeforeUnmount(() => {
 .cms-article__prose :deep(h3) {
   font-size: 18px;
   font-weight: 600;
-  line-height: 1.45;
-  margin-top: 1.6em;
-  margin-bottom: 0.5em;
-  color: #0f172a;
+  line-height: 1.5;
+  margin-top: 1.7em;
+  margin-bottom: 0.55em;
+  color: #111827;
   scroll-margin-top: 96px;
 }
 
 .cms-prose :deep(p),
 .cms-article__prose :deep(p) {
-  margin: 0 0 1.1em;
-  color: #334155;
+  margin: 0 0 1.25em;
+  color: #374151;
+}
+
+.cms-prose :deep([data-align='left']),
+.cms-article__prose :deep([data-align='left']) {
+  text-align: left;
+}
+
+.cms-prose :deep([data-align='center']),
+.cms-article__prose :deep([data-align='center']) {
+  text-align: center;
+}
+
+.cms-prose :deep([data-align='right']),
+.cms-article__prose :deep([data-align='right']) {
+  text-align: right;
 }
 
 .cms-prose :deep(ul),
 .cms-prose :deep(ol),
 .cms-article__prose :deep(ul),
 .cms-article__prose :deep(ol) {
-  margin: 0.9em 0 1.2em;
+  margin: 0.9em 0 1.25em;
   padding-left: 1.5em;
+  color: #374151;
 }
 
 .cms-prose :deep(li + li),
 .cms-article__prose :deep(li + li) {
-  margin-top: 0.4em;
+  margin-top: 0.45em;
 }
 
 .cms-prose :deep(blockquote),
 .cms-article__prose :deep(blockquote) {
-  margin: 1.5em 0;
-  padding: 14px 20px;
-  border-left: 4px solid #2563eb;
+  margin: 1.6em 0;
+  padding: 16px 22px;
+  border-left: 4px solid var(--c-brand, #2563eb);
   background: #f8fafc;
-  border-radius: 0 8px 8px 0;
+  border-radius: 0;
   color: #1e293b;
   font-style: normal;
+}
+
+.cms-prose :deep(figure),
+.cms-article__prose :deep(figure) {
+  margin: 1.85em auto;
+  max-width: 100%;
+  border-radius: 0;
+}
+
+.cms-prose :deep(figure[data-align='left']),
+.cms-article__prose :deep(figure[data-align='left']) {
+  margin-left: 0;
+  margin-right: auto;
+}
+
+.cms-prose :deep(figure[data-align='center']),
+.cms-article__prose :deep(figure[data-align='center']) {
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.cms-prose :deep(figure[data-align='right']),
+.cms-article__prose :deep(figure[data-align='right']) {
+  margin-left: auto;
+  margin-right: 0;
+}
+
+.cms-prose :deep(figure img),
+.cms-prose :deep(figure video),
+.cms-article__prose :deep(figure img),
+.cms-article__prose :deep(figure video) {
+  margin: 0 auto;
+}
+
+.cms-prose :deep(figcaption),
+.cms-article__prose :deep(figcaption) {
+  margin-top: 10px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #6b7280;
+  text-align: center;
 }
 
 .cms-prose :deep(img),
 .cms-article__prose :deep(img) {
   max-width: 100%;
   height: auto;
-  border-radius: 8px;
-  margin: 1.5em auto;
+  border-radius: 0;
+  margin: 1.65em auto;
   display: block;
-  border: 1px solid #e2e8f0;
+  border: none;
+}
+
+.cms-prose :deep(video),
+.cms-article__prose :deep(video) {
+  max-width: 100%;
+  height: auto;
+  border-radius: 0;
+  margin: 1.65em auto;
+  display: block;
+  background: #0f172a;
+}
+
+.cms-prose :deep(img[data-align='left']),
+.cms-prose :deep(video[data-align='left']),
+.cms-article__prose :deep(img[data-align='left']),
+.cms-article__prose :deep(video[data-align='left']) {
+  margin-left: 0;
+  margin-right: auto;
+}
+
+.cms-prose :deep(img[data-align='center']),
+.cms-prose :deep(video[data-align='center']),
+.cms-article__prose :deep(img[data-align='center']),
+.cms-article__prose :deep(video[data-align='center']) {
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.cms-prose :deep(img[data-align='right']),
+.cms-prose :deep(video[data-align='right']),
+.cms-article__prose :deep(img[data-align='right']),
+.cms-article__prose :deep(video[data-align='right']) {
+  margin-left: auto;
+  margin-right: 0;
 }
 
 .cms-prose :deep(pre),
@@ -379,6 +533,7 @@ onBeforeUnmount(() => {
   gap: 4px;
   max-height: 60vh;
   overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .cms-toc__item--lv3 {
@@ -419,6 +574,8 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   padding: 24px;
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 .cms-lightbox__close {

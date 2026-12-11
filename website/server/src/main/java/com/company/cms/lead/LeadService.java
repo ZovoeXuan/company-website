@@ -3,6 +3,7 @@ package com.company.cms.lead;
 import com.company.cms.common.ApiException;
 import com.company.cms.common.ErrorCode;
 import com.company.cms.common.FieldErrorItem;
+import com.company.cms.common.PageQuery;
 import com.company.cms.common.PageResult;
 import com.company.cms.common.UtcTime;
 import com.company.cms.content.ContentRepository;
@@ -20,6 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -33,10 +35,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
 /**
- * 咨询线索闭环：真实短信验证码签发与核验、幂等受理、敏感字段加密、限流，以及后台查看与状态处理。
+ * 咨询线索闭环：幂等受理、敏感字段 AES-256-GCM 加密、HMAC 摘要限流，以及后台查看与状态处理。
+ * 按开发文档 §7.2，首版默认关闭短信验证（smsVerifyEnabled=false）；不依赖假短信通道。
  */
 @Service
 public class LeadService {
@@ -48,10 +52,12 @@ public class LeadService {
     private static final int MAX_NOTE = 2000;
     private static final long SMS_TTL_SECONDS = 300L;
     private static final long SMS_COOLDOWN_SECONDS = 60L;
+    private static final int MAX_SMS_ENTRIES = 2_000;
 
     private record SmsEntry(String code, Instant issuedAt, Instant expiresAt, int attempts) {
     }
 
+    // 仅在显式开启短信开关且接入通道时使用，key 为 HMAC 手机号摘要，严格有界防 OOM
     private final ConcurrentHashMap<String, SmsEntry> smsStore = new ConcurrentHashMap<>();
 
     private final LeadRepository repository;
@@ -75,10 +81,13 @@ public class LeadService {
         this.exposeDevCode = exposeDevCode;
     }
 
-    // ------------------------------------------------------------ 短信验证码签发与校验
+    // ------------------------------------------------------------ 短信验证码（首版默认关闭，见 §7.2）
 
     public Map<String, Object> sendSmsCode(String rawPhone, String remoteAddr) {
         ensureFormEnabled();
+        if (!isSmsVerifyEnabled()) {
+            throw new ApiException(ErrorCode.FORM_UNAVAILABLE, "当前未启用短信验证码功能");
+        }
         String phone = rawPhone == null ? "" : rawPhone.trim();
         if (!PHONE.matcher(phone).matches()) {
             throw ApiException.validation("phone", "请填写 11 位中国大陆手机号");
@@ -87,15 +96,29 @@ public class LeadService {
         rateLimiter.checkGeneral(ipDigest);
 
         Instant now = Instant.now();
-        SmsEntry current = smsStore.get(phone);
-        if (current != null && now.isBefore(current.issuedAt().plusSeconds(SMS_COOLDOWN_SECONDS))) {
-            long waitSec = Math.max(1L, current.issuedAt().plusSeconds(SMS_COOLDOWN_SECONDS).getEpochSecond() - now.getEpochSecond());
-            throw ApiException.validation("phone", "验证码发送过于频繁，请在 " + waitSec + " 秒后重试");
+        evictSmsIfNeeded(now);
+
+        String smsKey = crypto.digest("sms:" + phone);
+        AtomicReference<Long> cooldownWait = new AtomicReference<>();
+        AtomicReference<String> issuedCode = new AtomicReference<>();
+
+        smsStore.compute(smsKey, (k, current) -> {
+            if (current != null && now.isBefore(current.issuedAt().plusSeconds(SMS_COOLDOWN_SECONDS))) {
+                long waitSec = Math.max(1L,
+                        current.issuedAt().plusSeconds(SMS_COOLDOWN_SECONDS).getEpochSecond() - now.getEpochSecond());
+                cooldownWait.set(waitSec);
+                return current;
+            }
+            String code = String.format("%06d", random.nextInt(1_000_000));
+            issuedCode.set(code);
+            return new SmsEntry(code, now, now.plusSeconds(SMS_TTL_SECONDS), 0);
+        });
+
+        if (cooldownWait.get() != null) {
+            throw ApiException.validation("phone", "验证码发送过于频繁，请在 " + cooldownWait.get() + " 秒后重试");
         }
 
-        String code = String.format("%06d", random.nextInt(1_000_000));
-        smsStore.put(phone, new SmsEntry(code, now, now.plusSeconds(SMS_TTL_SECONDS), 0));
-        log.info("[SMS-VERIFY] 已向手机号 ***{} 发送 6 位验证码（有效期 {} 秒）",
+        log.info("[SMS-VERIFY] 手机号 ***{} 验证码已签发（有效期 {} 秒）",
                 phone.substring(phone.length() - 4), SMS_TTL_SECONDS);
 
         Map<String, Object> res = new LinkedHashMap<>();
@@ -103,7 +126,7 @@ public class LeadService {
         res.put("expiresInSeconds", SMS_TTL_SECONDS);
         res.put("cooldownSeconds", SMS_COOLDOWN_SECONDS);
         if (exposeDevCode) {
-            res.put("devCode", code);
+            res.put("devCode", issuedCode.get());
         }
         return res;
     }
@@ -116,27 +139,51 @@ public class LeadService {
         if (input.isEmpty()) {
             throw ApiException.validation("smsCode", "请输入手机短信验证码");
         }
-        SmsEntry entry = smsStore.get(phone);
+        String smsKey = crypto.digest("sms:" + phone);
         Instant now = Instant.now();
-        if (entry == null || now.isAfter(entry.expiresAt())) {
-            smsStore.remove(phone);
-            throw ApiException.validation("smsCode", "短信验证码不存在或已过期，请重新获取");
+        AtomicReference<String> errorMsg = new AtomicReference<>();
+
+        smsStore.compute(smsKey, (k, entry) -> {
+            if (entry == null || now.isAfter(entry.expiresAt())) {
+                errorMsg.set("短信验证码不存在或已过期，请重新获取");
+                return null;
+            }
+            if (entry.attempts() >= 5) {
+                errorMsg.set("验证码错误次数过多，请重新获取");
+                return null;
+            }
+            if (!MessageDigest.isEqual(
+                    entry.code().getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    input.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+                errorMsg.set("短信验证码不正确");
+                return new SmsEntry(entry.code(), entry.issuedAt(), entry.expiresAt(), entry.attempts() + 1);
+            }
+            return null;
+        });
+
+        if (errorMsg.get() != null) {
+            throw ApiException.validation("smsCode", errorMsg.get());
         }
-        if (entry.attempts() >= 5) {
-            smsStore.remove(phone);
-            throw ApiException.validation("smsCode", "验证码错误次数过多，请重新获取");
-        }
-        if (!entry.code().equals(input)) {
-            smsStore.put(phone, new SmsEntry(entry.code(), entry.issuedAt(), entry.expiresAt(), entry.attempts() + 1));
-            throw ApiException.validation("smsCode", "短信验证码不正确");
-        }
-        smsStore.remove(phone);
     }
 
-    private boolean isSmsVerifyEnabled() {
+    private void evictSmsIfNeeded(Instant now) {
+        if (smsStore.size() < 500) {
+            return;
+        }
+        smsStore.entrySet().removeIf(e -> now.isAfter(e.getValue().expiresAt()));
+        if (smsStore.size() >= MAX_SMS_ENTRIES) {
+            int drop = smsStore.size() - (MAX_SMS_ENTRIES / 2);
+            for (String k : smsStore.keySet()) {
+                if (drop <= 0) break;
+                if (smsStore.remove(k) != null) drop--;
+            }
+        }
+    }
+
+    public boolean isSmsVerifyEnabled() {
         JsonNode contact = published(SiteConfigKey.CONTACT);
-        return contact == null || contact.get("smsVerifyEnabled") == null
-                || contact.get("smsVerifyEnabled").asBoolean(true);
+        return contact != null && contact.get("smsVerifyEnabled") != null
+                && contact.get("smsVerifyEnabled").asBoolean(false);
     }
 
     // ------------------------------------------------------------ 公开提交
@@ -158,9 +205,8 @@ public class LeadService {
         ensureFormEnabled();
         ensureConsentVersion(lead.consentVersion());
         ensureContentReference(lead);
-        verifySmsIfRequired(lead.phone(), request.smsCode());
-
         rateLimiter.checkNewSubmission(ipDigest, crypto.digest("phone:" + lead.phone()));
+        verifySmsIfRequired(lead.phone(), request.smsCode());
 
         LocalDateTime now = UtcTime.now();
         String receipt = receiptNo();
@@ -190,7 +236,7 @@ public class LeadService {
     }
 
     private LeadSubmitResponse replay(LeadRepository.LeadRow row, byte[] payloadHash) {
-        if (!java.util.Arrays.equals(row.payloadHash(), payloadHash)) {
+        if (!MessageDigest.isEqual(row.payloadHash(), payloadHash)) {
             throw new ApiException(ErrorCode.IDEMPOTENCY_CONFLICT,
                     "同一幂等键提交的内容与首次不一致，请刷新后重新填写");
         }
@@ -350,6 +396,7 @@ public class LeadService {
 
     public PageResult<Map<String, Object>> list(String status, String keyword, LocalDate from,
                                                 LocalDate to, int page, int pageSize) {
+        PageQuery pq = PageQuery.of(page, pageSize, 20);
         String normalizedStatus = "";
         if (status != null && !status.isBlank()) {
             normalizedStatus = LeadStatus.parse(status).name();
@@ -358,19 +405,19 @@ public class LeadService {
         if (normalizedKeyword.length() > 100) {
             throw ApiException.validation("keyword", "关键字不能超过 100 字");
         }
-        int offset = (page - 1) * pageSize;
         List<LeadRepository.LeadRow> rows = repository.findPage(
-                normalizedStatus, normalizedKeyword, from, to, offset, pageSize);
+                normalizedStatus, normalizedKeyword, from, to, pq.offset(), pq.pageSize());
         long total = repository.count(normalizedStatus, normalizedKeyword, from, to);
         List<Map<String, Object>> items = rows.stream().map(this::listView).toList();
-        return PageResult.of(items, page, pageSize, total);
+        return PageResult.of(items, pq.page(), pq.pageSize(), total);
     }
 
     public Map<String, Long> statusCounts(String keyword, LocalDate from, LocalDate to) {
         String normalizedKeyword = keyword == null ? "" : keyword.trim();
+        Map<String, Long> grouped = repository.countGroupedByStatus(normalizedKeyword, from, to);
         Map<String, Long> counts = new LinkedHashMap<>();
         for (LeadStatus st : LeadStatus.values()) {
-            counts.put(st.name(), repository.count(st.name(), normalizedKeyword, from, to));
+            counts.put(st.name(), grouped.getOrDefault(st.name(), 0L));
         }
         return counts;
     }

@@ -1,44 +1,67 @@
 package com.company.cms.content;
 
 import com.company.cms.common.ApiException;
+import com.company.cms.common.PageQuery;
 import com.company.cms.common.PageResult;
+import com.company.cms.media.MediaRepository;
 import com.company.cms.media.MediaRow;
-import com.company.cms.media.MediaService;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
- * 公开内容的组装：只读取发布快照，把内部字段（categoryId、封面 ID）换成前端需要的结构。
+ * 公开内容组装：
+ * - 严格校验公开列表传入的 categoryId（有效且类型匹配，否则返回 400，见 §6.10）；
+ * - 列表与详情均采用批量 IN 预加载媒体、分类与关联内容，彻底消除 2N+2 / 40+ 次 N+1 查询。
  */
 @Service
 public class PublicContentService {
 
     private final ContentRepository contents;
     private final CategoryRepository categories;
-    private final MediaService mediaService;
+    private final MediaRepository mediaRepository;
     private final ContentRefRepository contentRefs;
 
     public PublicContentService(ContentRepository contents, CategoryRepository categories,
-                                MediaService mediaService, ContentRefRepository contentRefs) {
+                                MediaRepository mediaRepository, ContentRefRepository contentRefs) {
         this.contents = contents;
         this.categories = categories;
-        this.mediaService = mediaService;
+        this.mediaRepository = mediaRepository;
         this.contentRefs = contentRefs;
     }
 
     public PageResult<Map<String, Object>> list(ContentType type, Long categoryId, String keyword,
                                                 int page, int pageSize) {
-        int offset = (page - 1) * pageSize;
+        PageQuery pq = PageQuery.of(page, pageSize, 12);
+        if (categoryId != null && !contents.existsPublishedCategory(categoryId, type)) {
+            throw ApiException.validation("categoryId", "分类不存在、未发布或与内容类型不匹配");
+        }
+        String normalizedKeyword = keyword == null ? "" : keyword.trim();
+        if (normalizedKeyword.length() > 50) {
+            throw ApiException.validation("keyword", "搜索关键字不能超过 50 字");
+        }
+
         boolean newsOrder = type == ContentType.NEWS;
-        List<ContentRow> rows = contents.findPublished(type, categoryId, keyword, newsOrder, offset, pageSize);
-        List<Map<String, Object>> items = rows.stream().map(this::toSummary).toList();
-        long total = contents.countPublished(type, categoryId, keyword);
-        return PageResult.of(items, page, pageSize, total);
+        List<ContentRow> rows = contents.findPublished(type, categoryId, normalizedKeyword,
+                newsOrder, pq.offset(), pq.pageSize());
+        long total = contents.countPublished(type, categoryId, normalizedKeyword);
+
+        Map<Long, MediaRow> mediaMap = preloadSummaryMedia(rows);
+        Map<Long, CategoryRow> categoryMap = preloadCategories(rows);
+
+        List<Map<String, Object>> items = rows.stream()
+                .map(row -> toSummary(row, mediaMap, categoryMap))
+                .toList();
+        return PageResult.of(items, pq.page(), pq.pageSize(), total);
     }
 
     public Map<String, Object> detail(ContentType type, long id) {
@@ -60,58 +83,121 @@ public class PublicContentService {
                 .toList();
     }
 
-    private Map<String, Object> toSummary(ContentRow row) {
+    private Map<Long, MediaRow> preloadSummaryMedia(List<ContentRow> rows) {
+        Set<Long> mediaIds = new LinkedHashSet<>();
+        for (ContentRow row : rows) {
+            JsonNode json = row.published();
+            if (json != null) {
+                Long coverId = longOrNull(json.get("coverMediaId"));
+                if (coverId != null) mediaIds.add(coverId);
+                Long logoId = longOrNull(json.get("logoMediaId"));
+                if (logoId != null) mediaIds.add(logoId);
+            }
+        }
+        if (mediaIds.isEmpty()) return Map.of();
+        return mediaRepository.findByIds(mediaIds).stream()
+                .collect(Collectors.toMap(MediaRow::id, Function.identity()));
+    }
+
+    private Map<Long, CategoryRow> preloadCategories(List<ContentRow> rows) {
+        Set<Long> catIds = new LinkedHashSet<>();
+        for (ContentRow row : rows) {
+            if (row.publishedCategoryId() != null) {
+                catIds.add(row.publishedCategoryId());
+            }
+        }
+        if (catIds.isEmpty()) return Map.of();
+        return categories.findByIds(catIds).stream()
+                .collect(Collectors.toMap(CategoryRow::id, Function.identity()));
+    }
+
+    private Map<String, Object> toSummary(ContentRow row, Map<Long, MediaRow> mediaMap,
+                                          Map<Long, CategoryRow> categoryMap) {
         JsonNode json = row.published();
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("id", String.valueOf(row.id()));
         item.put("title", text(json, "title"));
         item.put("summary", text(json, "summary"));
-        item.put("cover", cover(json));
+        item.put("cover", cover(json, mediaMap));
+        item.put("logo", media(longOrNull(json == null ? null : json.get("logoMediaId")), text(json, "customerName"), mediaMap));
         item.put("coverAlt", text(json, "coverAlt"));
         item.put("categoryId", row.publishedCategoryId() == null ? null
                 : String.valueOf(row.publishedCategoryId()));
-        item.put("categoryName", categoryName(row.publishedCategoryId()));
+        CategoryRow cat = row.publishedCategoryId() == null ? null : categoryMap.get(row.publishedCategoryId());
+        item.put("categoryName", cat == null ? null : cat.publishedName());
 
-        copyIfPresent(json, item, "industry", "customerName", "outcomes", "displayTime");
+        copyIfPresent(json, item, "industry", "customerName", "outcomes", "displayTime", "quoteText", "quoteAuthor");
+        if (!item.containsKey("displayTime") && row.publishedAt() != null) {
+            item.put("displayTime", row.publishedAt().toLocalDate().toString());
+        }
         return item;
     }
 
     private Map<String, Object> toDetail(ContentRow row) {
         JsonNode json = row.published();
-        Map<String, Object> detail = toSummary(row);
+        List<Long> targetIds = contentRefs.findPublishedTargets("CONTENT", row.id());
+        Map<Long, ContentRow> relatedById = new HashMap<>();
+        if (!targetIds.isEmpty()) {
+            for (ContentRow target : contents.findPublishedByIds(targetIds)) {
+                relatedById.put(target.id(), target);
+            }
+        }
+
+        // 批量预加载主内容 + 关联内容的全部媒体与分类（从 40+ 次 SQL 压降至 <= 4 次）
+        Set<Long> allMediaIds = new LinkedHashSet<>();
+        Set<Long> allCatIds = new LinkedHashSet<>();
+        if (row.publishedCategoryId() != null) allCatIds.add(row.publishedCategoryId());
+        if (json != null) {
+            addLong(allMediaIds, json.get("coverMediaId"));
+            addLong(allMediaIds, json.get("heroMediaId"));
+            addLong(allMediaIds, json.get("logoMediaId"));
+            JsonNode features = json.get("features");
+            if (features != null && features.isArray()) {
+                for (JsonNode f : features) {
+                    addLong(allMediaIds, f.get("iconMediaId"));
+                }
+            }
+        }
+        for (ContentRow target : relatedById.values()) {
+            if (target.publishedCategoryId() != null) allCatIds.add(target.publishedCategoryId());
+            if (target.published() != null) addLong(allMediaIds, target.published().get("coverMediaId"));
+        }
+
+        Map<Long, MediaRow> mediaMap = allMediaIds.isEmpty() ? Map.of()
+                : mediaRepository.findByIds(allMediaIds).stream()
+                .collect(Collectors.toMap(MediaRow::id, Function.identity()));
+        Map<Long, CategoryRow> categoryMap = allCatIds.isEmpty() ? Map.of()
+                : categories.findByIds(allCatIds).stream()
+                .collect(Collectors.toMap(CategoryRow::id, Function.identity()));
+
+        Map<String, Object> detail = toSummary(row, mediaMap, categoryMap);
         copyIfPresent(json, detail, "bodyHtml", "seo", "author", "sourceName", "sourceUrl",
                 "quoteText", "quoteAuthor", "effectMetrics", "roleTabs", "terminalTools");
 
-        detail.put("hero", media(longOrNull(json.get("heroMediaId")), text(json, "title")));
-        detail.put("features", titledMediaItems(json.get("features"), "icon"));
-        detail.put("pains", titledPlainItems(json.get("pains")));
-        detail.put("benefits", titledPlainItems(json.get("benefits")));
+        detail.put("hero", media(longOrNull(json == null ? null : json.get("heroMediaId")),
+                text(json, "title"), mediaMap));
+        detail.put("features", titledMediaItems(json == null ? null : json.get("features"), "icon", mediaMap));
+        detail.put("pains", titledPlainItems(json == null ? null : json.get("pains")));
+        detail.put("benefits", titledPlainItems(json == null ? null : json.get("benefits")));
 
-        List<Long> targets = contentRefs.findPublishedTargets("CONTENT", row.id());
         List<Map<String, Object>> relatedCases = new ArrayList<>();
         List<Map<String, Object>> relatedProducts = new ArrayList<>();
         List<Map<String, Object>> relatedSolutions = new ArrayList<>();
-        for (Long targetId : targets) {
-            contents.findPublishedById(targetId).ifPresent(target -> {
-                Map<String, Object> summary = toSummary(target);
-                switch (target.contentType()) {
-                    case CASE -> relatedCases.add(summary);
-                    case PRODUCT -> relatedProducts.add(summary);
-                    case SOLUTION -> relatedSolutions.add(summary);
-                    default -> {
-                    }
+        for (Long targetId : targetIds) {
+            ContentRow target = relatedById.get(targetId);
+            if (target == null) continue;
+            Map<String, Object> summary = toSummary(target, mediaMap, categoryMap);
+            switch (target.contentType()) {
+                case CASE -> relatedCases.add(summary);
+                case PRODUCT -> relatedProducts.add(summary);
+                case SOLUTION -> relatedSolutions.add(summary);
+                default -> {
                 }
-            });
+            }
         }
-        if (!relatedCases.isEmpty()) {
-            detail.put("relatedCases", relatedCases);
-        }
-        if (!relatedProducts.isEmpty()) {
-            detail.put("relatedProducts", relatedProducts);
-        }
-        if (!relatedSolutions.isEmpty()) {
-            detail.put("relatedSolutions", relatedSolutions);
-        }
+        if (!relatedCases.isEmpty()) detail.put("relatedCases", relatedCases);
+        if (!relatedProducts.isEmpty()) detail.put("relatedProducts", relatedProducts);
+        if (!relatedSolutions.isEmpty()) detail.put("relatedSolutions", relatedSolutions);
 
         if (row.contentType() == ContentType.NEWS) {
             contents.findAdjacentNews(row.id(), true)
@@ -124,7 +210,8 @@ public class PublicContentService {
         return detail;
     }
 
-    private List<Map<String, Object>> titledMediaItems(JsonNode source, String mediaField) {
+    private List<Map<String, Object>> titledMediaItems(JsonNode source, String mediaField,
+                                                       Map<Long, MediaRow> mediaMap) {
         List<Map<String, Object>> items = new ArrayList<>();
         if (source == null || !source.isArray()) {
             return items;
@@ -137,7 +224,7 @@ public class PublicContentService {
                 view.put("tag", tag);
             }
             view.put("description", text(item, "description"));
-            view.put("icon", media(longOrNull(item.get(mediaField + "MediaId")), text(item, "title")));
+            view.put("icon", media(longOrNull(item.get(mediaField + "MediaId")), text(item, "title"), mediaMap));
             items.add(view);
         }
         return items;
@@ -157,14 +244,12 @@ public class PublicContentService {
         return items;
     }
 
-    private Map<String, Object> media(Long id, String alt) {
+    private Map<String, Object> media(Long id, String alt, Map<Long, MediaRow> mediaMap) {
         if (id == null) {
             return null;
         }
-        MediaRow media;
-        try {
-            media = mediaService.require(id);
-        } catch (ApiException ex) {
+        MediaRow media = mediaMap.get(id);
+        if (media == null) {
             return null;
         }
         Map<String, Object> view = new LinkedHashMap<>();
@@ -182,15 +267,13 @@ public class PublicContentService {
         return row.publishedTitle() == null ? "" : row.publishedTitle();
     }
 
-    private Map<String, Object> cover(JsonNode json) {
-        Long mediaId = longOrNull(json.get("coverMediaId"));
+    private Map<String, Object> cover(JsonNode json, Map<Long, MediaRow> mediaMap) {
+        Long mediaId = longOrNull(json == null ? null : json.get("coverMediaId"));
         if (mediaId == null) {
             return null;
         }
-        MediaRow media;
-        try {
-            media = mediaService.require(mediaId);
-        } catch (ApiException ex) {
+        MediaRow media = mediaMap.get(mediaId);
+        if (media == null) {
             return null;
         }
         String alt = text(json, "coverAlt");
@@ -206,11 +289,9 @@ public class PublicContentService {
         return cover;
     }
 
-    private String categoryName(Long categoryId) {
-        if (categoryId == null) {
-            return null;
-        }
-        return categories.findById(categoryId).map(CategoryRow::publishedName).orElse(null);
+    private void addLong(Set<Long> set, JsonNode node) {
+        Long val = longOrNull(node);
+        if (val != null) set.add(val);
     }
 
     private void copyIfPresent(JsonNode json, Map<String, Object> target, String... fields) {

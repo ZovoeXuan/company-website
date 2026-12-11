@@ -162,6 +162,17 @@ public class LeadRepository {
         return total == null ? 0 : total;
     }
 
+    public java.util.Map<String, Long> countGroupedByStatus(String keyword, LocalDate from, LocalDate to) {
+        List<Object> args = new ArrayList<>();
+        String where = buildWhere(null, keyword, from, to, args);
+        java.util.Map<String, Long> result = new java.util.LinkedHashMap<>();
+        jdbc.query("SELECT l.status, COUNT(*) AS cnt FROM cms_lead l" + where + " GROUP BY l.status",
+                rs -> {
+                    result.put(rs.getString("status"), rs.getLong("cnt"));
+                }, args.toArray());
+        return result;
+    }
+
     private String buildWhere(String status, String keyword, LocalDate from, LocalDate to,
                               List<Object> args) {
         StringBuilder where = new StringBuilder(" WHERE 1 = 1");
@@ -171,7 +182,9 @@ public class LeadRepository {
         }
         if (keyword != null && !keyword.isBlank()) {
             where.append(" AND (l.name LIKE ? OR l.company_name LIKE ?)");
-            String like = "%" + keyword.trim() + "%";
+            String escaped = keyword.trim()
+                    .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+            String like = "%" + escaped + "%";
             args.add(like);
             args.add(like);
         }

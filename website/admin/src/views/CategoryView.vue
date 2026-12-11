@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ApiError } from '@/api/http'
 import {
   createCategory,
   deleteCategory,
@@ -12,35 +11,40 @@ import {
   saveCategory,
   type CategoryView,
 } from '@/api/content'
+import { notifyPublicSitePublished } from '@/composables/useConfig'
 import { useAuth } from '@/stores/auth'
+import { formatApiError } from '@/utils/format'
 
 const { current } = useAuth()
 const isAdmin = computed(() => current.value?.role === 'ADMIN')
 
 const types = [
-  { value: 'PRODUCT', label: '产品分类' },
-  { value: 'SOLUTION', label: '解决方案分类' },
   { value: 'CASE', label: '客户案例分类' },
   { value: 'NEWS', label: '新闻分类' },
 ]
 
+const TYPE_ROUTE_MAP: Record<string, string> = {
+  CASE: '/contents/cases',
+  NEWS: '/contents/news',
+}
+
 const route = useRoute()
+const router = useRouter()
+
+function goContentList() {
+  const path = TYPE_ROUTE_MAP[query.type] || '/contents/cases'
+  void router.push(path)
+}
 const loading = ref(false)
 const rows = ref<CategoryView[]>([])
 const total = ref(0)
-const query = reactive({ type: 'PRODUCT', page: 1, pageSize: 20 })
 
-watch(
-  () => route.query.type,
-  (t) => {
-    if (t && typeof t === 'string' && types.some((item) => item.value === t)) {
-      query.type = t
-      query.page = 1
-      load()
-    }
-  },
-  { immediate: true },
-)
+const initialType =
+  typeof route.query.type === 'string' && types.some((item) => item.value === route.query.type)
+    ? route.query.type
+    : 'CASE'
+
+const query = reactive({ type: initialType, keyword: '', page: 1, pageSize: 20 })
 
 const dialogVisible = ref(false)
 const dialogMode = ref<'create' | 'edit'>('create')
@@ -52,17 +56,29 @@ async function load() {
   try {
     const data = await listCategories({
       categoryType: query.type,
+      keyword: query.keyword.trim() || undefined,
       page: query.page,
       pageSize: query.pageSize,
     })
     rows.value = data.items
     total.value = data.total
   } catch (error) {
-    ElMessage.error(error instanceof ApiError ? error.message : '分类加载失败')
+    ElMessage.error(formatApiError(error, '分类加载失败'))
   } finally {
     loading.value = false
   }
 }
+
+watch(
+  () => route.query.type,
+  (t) => {
+    if (t && typeof t === 'string' && types.some((item) => item.value === t) && t !== query.type) {
+      query.type = t
+      query.page = 1
+      void load()
+    }
+  },
+)
 
 function openCreate() {
   dialogMode.value = 'create'
@@ -93,7 +109,7 @@ async function submit() {
     dialogVisible.value = false
     await load()
   } catch (error) {
-    ElMessage.error(error instanceof ApiError ? error.message : '保存失败')
+    ElMessage.error(formatApiError(error, '保存失败'))
   } finally {
     saving.value = false
   }
@@ -105,11 +121,16 @@ async function publish(row: CategoryView) {
       confirmButtonText: '发布',
       cancelButtonText: '取消',
     })
+  } catch {
+    return
+  }
+  try {
     await publishCategory(row.id, row.lockVersion, row.draftVersion)
+    notifyPublicSitePublished('CONTENT')
     ElMessage.success('已发布')
     await load()
   } catch (error) {
-    if (error instanceof ApiError) ElMessage.error(error.message)
+    ElMessage.error(formatApiError(error, '发布失败'))
   }
 }
 
@@ -120,11 +141,16 @@ async function offline(row: CategoryView) {
       cancelButtonText: '取消',
       type: 'warning',
     })
-    await offlineCategory(row.id, row.lockVersion)
+  } catch {
+    return
+  }
+  try {
+    await offlineCategory(row.id, row.lockVersion, row.draftVersion)
+    notifyPublicSitePublished('CONTENT')
     ElMessage.success('已下线')
     await load()
   } catch (error) {
-    if (error instanceof ApiError) ElMessage.error(error.message)
+    ElMessage.error(formatApiError(error, '下线失败'))
   }
 }
 
@@ -135,15 +161,21 @@ async function remove(row: CategoryView) {
       cancelButtonText: '取消',
       type: 'warning',
     })
+  } catch {
+    return
+  }
+  try {
     await deleteCategory(row.id, row.lockVersion)
     ElMessage.success('已删除')
     await load()
   } catch (error) {
-    if (error instanceof ApiError) ElMessage.error(error.message)
+    ElMessage.error(formatApiError(error, '删除失败'))
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  void load()
+})
 </script>
 
 <template>
@@ -156,7 +188,15 @@ onMounted(load)
             <el-select v-model="query.type" style="width: 150px" @change="query.page = 1; load()">
               <el-option v-for="item in types" :key="item.value" :label="item.label" :value="item.value" />
             </el-select>
-            <el-button @click="load">刷新</el-button>
+            <el-input
+              v-model="query.keyword"
+              placeholder="按分类名称搜索"
+              clearable
+              style="width: 180px"
+              @keyup.enter="query.page = 1; load()"
+            />
+            <el-button @click="query.page = 1; load()">查询</el-button>
+            <el-button plain @click="goContentList">管理对应内容列表 →</el-button>
             <el-button type="primary" @click="openCreate">新建分类</el-button>
           </div>
         </div>
@@ -166,11 +206,11 @@ onMounted(load)
         type="info"
         :closable="false"
         show-icon
-        title="分类是单层的，管理员发布后才会出现在前台筛选里。"
+        title="内容分类用于驱动官网「客户案例」和「新闻中心」页面顶部的分类筛选标签；发布后即可在对应内容编辑页勾选并在前台筛选栏展示。"
         class="tip"
       />
 
-      <el-table v-loading="loading" :data="rows" border>
+      <el-table v-loading="loading" :data="rows" border stripe>
         <el-table-column prop="name" label="草稿名称" min-width="180">
           <template #default="{ row }">
             <div class="name-cell">
@@ -179,7 +219,7 @@ onMounted(load)
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="110">
+        <el-table-column label="状态" width="110" align="center">
           <template #default="{ row }">
             <el-tag size="small" :type="row.status === 'PUBLISHED' ? 'success' : row.status === 'OFFLINE' ? 'warning' : 'info'">
               {{ row.status === 'PUBLISHED' ? '已发布' : row.status === 'OFFLINE' ? '已下线' : '草稿' }}
@@ -189,15 +229,20 @@ onMounted(load)
         <el-table-column label="线上名称" width="160">
           <template #default="{ row }">{{ row.publishedName || '-' }}</template>
         </el-table-column>
-        <el-table-column label="排序" width="90">
-          <template #default="{ row }">{{ row.publishedSortOrder ?? row.sortOrder }}</template>
+        <el-table-column label="排序" width="140" align="center">
+          <template #default="{ row }">
+            {{ row.sortOrder }}
+            <span v-if="row.publishedSortOrder != null && row.publishedSortOrder !== row.sortOrder" class="sub-sort">
+              线上 {{ row.publishedSortOrder }}
+            </span>
+          </template>
         </el-table-column>
         <el-table-column label="操作" width="240" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
             <template v-if="isAdmin">
               <el-button
-                v-if="row.hasUnpublishedChanges || row.status === 'OFFLINE'"
+                v-if="row.hasUnpublishedChanges || row.status !== 'PUBLISHED'"
                 link
                 type="success"
                 @click="publish(row)"
@@ -205,7 +250,7 @@ onMounted(load)
                 {{ row.status === 'OFFLINE' ? '重新发布' : '发布' }}
               </el-button>
               <el-button v-if="row.status === 'PUBLISHED'" link type="warning" @click="offline(row)">下线</el-button>
-              <el-button link type="danger" @click="remove(row)">删除</el-button>
+              <el-button v-if="row.status !== 'PUBLISHED'" link type="danger" @click="remove(row)">删除</el-button>
             </template>
           </template>
         </el-table-column>
@@ -250,6 +295,7 @@ onMounted(load)
 .actions {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .tip {
@@ -260,6 +306,11 @@ onMounted(load)
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.sub-sort {
+  font-size: 11.5px;
+  color: var(--a-text-muted);
 }
 
 .pager {

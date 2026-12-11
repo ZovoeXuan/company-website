@@ -1,6 +1,8 @@
 package com.company.cms.content;
 
+import com.company.cms.common.ApiException;
 import com.company.cms.common.ApiResponse;
+import com.company.cms.common.PageQuery;
 import com.company.cms.common.PageResult;
 import com.company.cms.common.RequestIdFilter;
 import jakarta.servlet.http.HttpServletRequest;
@@ -14,7 +16,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 公开内容接口。只返回已发布快照，未发布或已下线一律 404。
+ * 公开内容接口。只返回已发布快照，未发布或已下线一律 404；非法分类或分页参数返回 400。
  */
 @RestController
 @RequestMapping("/api/public")
@@ -29,7 +31,11 @@ public class PublicContentController {
     @GetMapping("/categories")
     public ApiResponse<List<Map<String, Object>>> categories(@RequestParam String type,
                                                              HttpServletRequest request) {
-        return ApiResponse.ok(publicContent.categories(ContentType.parse(type)),
+        ContentType parsed = ContentType.parse(type);
+        if (parsed == ContentType.CUSTOMER) {
+            throw ApiException.validation("type", "客户标识不支持分类");
+        }
+        return ApiResponse.ok(publicContent.categories(parsed),
                 RequestIdFilter.currentId(request));
     }
 
@@ -100,12 +106,8 @@ public class PublicContentController {
     private ApiResponse<PageResult<Map<String, Object>>> list(ContentType type, Integer page,
                                                               Integer pageSize, Long categoryId,
                                                               String keyword, HttpServletRequest request) {
-        int p = page == null ? 1 : page;
-        int size = pageSize == null ? 12 : Math.min(pageSize, 50);
-        if (p < 1 || size < 1) {
-            throw com.company.cms.common.ApiException.validation("page", "分页参数不合法");
-        }
-        return ApiResponse.ok(publicContent.list(type, categoryId, keyword, p, size),
+        PageQuery query = PageQuery.of(page, pageSize, 12);
+        return ApiResponse.ok(publicContent.list(type, categoryId, keyword, query.page(), query.pageSize()),
                 RequestIdFilter.currentId(request));
     }
 }

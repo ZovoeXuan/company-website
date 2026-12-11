@@ -15,6 +15,7 @@ public enum ErrorCode {
     NOT_FOUND(HttpStatus.NOT_FOUND, "内容不存在或已下线"),
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "请求方法不支持"),
     VERSION_CONFLICT(HttpStatus.CONFLICT, "内容已被他人修改，请刷新后重试"),
+    RETRYABLE_CONFLICT(HttpStatus.CONFLICT, "并发操作冲突，请刷新后重试"),
     REFERENCED(HttpStatus.CONFLICT, "该内容仍被其他位置引用"),
     LAST_ADMIN_PROTECTED(HttpStatus.CONFLICT, "系统必须保留至少一个启用的管理员"),
     IDEMPOTENCY_CONFLICT(HttpStatus.CONFLICT, "重复提交的内容与首次不一致"),
@@ -22,8 +23,6 @@ public enum ErrorCode {
     UNSUPPORTED_MEDIA(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "文件类型不支持"),
     RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "操作过于频繁，请稍后再试"),
     FORM_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "表单暂不可用"),
-    XIAOQI_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "智能助手暂未接入"),
-    XIAOQI_UPSTREAM_ERROR(HttpStatus.BAD_GATEWAY, "智能助手暂时无法回答"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "服务异常，请稍后重试");
 
     private final HttpStatus status;

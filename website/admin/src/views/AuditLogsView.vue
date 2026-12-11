@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { ApiError, get } from '@/api/http'
+import { get } from '@/api/http'
+import { escapeCsvCell, formatApiError, formatTime, toUtcDateBoundary } from '@/utils/format'
 
 interface AuditRow {
   id: string
@@ -11,17 +12,20 @@ interface AuditRow {
   targetId?: string
   result: 'SUCCESS' | 'FAILURE'
   summary: string
+  requestId?: string
   createdAt: string
 }
 
 const QUICK_ACTIONS = [
   { label: '全部操作', value: '' },
-  { label: '登录认证', value: 'LOGIN' },
+  { label: '登录成功', value: 'LOGIN_SUCCESS' },
+  { label: '登录失败', value: 'LOGIN_FAILURE' },
   { label: '配置发布', value: 'CONFIG_PUBLISH' },
   { label: '内容发布', value: 'CONTENT_PUBLISH' },
   { label: '内容下线', value: 'CONTENT_OFFLINE' },
-  { label: '线索跟进', value: 'LEAD' },
-  { label: '账号变更', value: 'USER' },
+  { label: '线索处理', value: 'LEAD_STATUS_CHANGE' },
+  { label: '查阅号码', value: 'LEAD_VIEW_DETAIL' },
+  { label: '新建账号', value: 'USER_CREATE' },
 ]
 
 const loading = ref(false)
@@ -29,30 +33,24 @@ const rows = ref<AuditRow[]>([])
 const total = ref(0)
 const query = reactive({
   action: '',
-  range: [] as string[],
+  actorId: '',
+  range: [] as string[] | null,
   page: 1,
   pageSize: 20,
 })
 
-function formatTime(value: string | null) {
-  if (!value) return '-'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
-}
-
 function selectQuickAction(act: string) {
   query.action = act
   query.page = 1
-  load()
+  void load()
 }
 
 function resetQuery() {
   query.action = ''
+  query.actorId = ''
   query.range = []
   query.page = 1
-  load()
+  void load()
 }
 
 function exportCurrentCsv() {
@@ -60,9 +58,9 @@ function exportCurrentCsv() {
     ElMessage.warning('当前页暂无日志可导出')
     return
   }
-  const headers = ['ID', '时间', '操作人', '动作', '目标类型', '目标ID', '结果', '摘要']
+  const headers = ['ID', '时间', '操作人', '动作', '目标类型', '目标ID', '结果', '请求ID', '摘要']
   const csvRows = [
-    headers.join(','),
+    headers.map(escapeCsvCell).join(','),
     ...rows.value.map((r) =>
       [
         r.id,
@@ -72,8 +70,11 @@ function exportCurrentCsv() {
         r.targetType || '-',
         r.targetId || '-',
         r.result,
-        `"${(r.summary || '').replace(/"/g, '""')}"`,
-      ].join(','),
+        r.requestId || '-',
+        r.summary || '',
+      ]
+        .map(escapeCsvCell)
+        .join(','),
     ),
   ]
   const blob = new Blob(['\uFEFF' + csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' })
@@ -94,9 +95,12 @@ async function load() {
       pageSize: String(query.pageSize),
     })
     if (query.action.trim()) params.set('action', query.action.trim())
-    if (query.range.length === 2) {
-      params.set('from', query.range[0])
-      params.set('to', query.range[1])
+    if (query.actorId.trim() && /^\d+$/.test(query.actorId.trim())) {
+      params.set('actorId', query.actorId.trim())
+    }
+    if (Array.isArray(query.range) && query.range.length === 2 && query.range[0] && query.range[1]) {
+      params.set('from', toUtcDateBoundary(query.range[0], false))
+      params.set('to', toUtcDateBoundary(query.range[1], true))
     }
     const data = await get<{ items: AuditRow[]; total: number }>(
       `/api/admin/audit-logs?${params.toString()}`,
@@ -104,13 +108,15 @@ async function load() {
     rows.value = data.items
     total.value = data.total
   } catch (error) {
-    ElMessage.error(error instanceof ApiError ? error.message : '日志加载失败')
+    ElMessage.error(formatApiError(error, '日志加载失败'))
   } finally {
     loading.value = false
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  void load()
+})
 </script>
 
 <template>
@@ -119,14 +125,21 @@ onMounted(load)
       <div class="head">
         <div>
           <span class="head__title">操作审计日志</span>
-          <span class="head__sub">记录全站登录、账号变更、发布下线与线索查阅痕迹（只读不可篡改）</span>
+          <span class="head__sub">记录全站登录、账号变更、发布下线与线索查阅痕迹，只读不可篡改</span>
         </div>
         <div class="filters">
           <el-input
             v-model="query.action"
-            placeholder="动作代码（如 LOGIN / PUBLISH）"
+            placeholder="按动作代码筛选"
             clearable
             style="width: 210px"
+            @keyup.enter="query.page = 1; load()"
+          />
+          <el-input
+            v-model="query.actorId"
+            placeholder="操作人 ID"
+            clearable
+            style="width: 110px"
             @keyup.enter="query.page = 1; load()"
           />
           <el-date-picker
@@ -162,10 +175,10 @@ onMounted(load)
       <el-table-column label="时间" width="175">
         <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
       </el-table-column>
-      <el-table-column prop="actorName" label="操作人" width="130">
+      <el-table-column prop="actorName" label="操作人" width="120">
         <template #default="{ row }">{{ row.actorName || '-' }}</template>
       </el-table-column>
-      <el-table-column prop="action" label="动作" width="170" />
+      <el-table-column prop="action" label="动作" width="180" />
       <el-table-column label="对象" width="160">
         <template #default="{ row }">
           {{ row.targetType ? `${row.targetType}${row.targetId ? '#' + row.targetId : ''}` : '-' }}
@@ -178,7 +191,10 @@ onMounted(load)
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="summary" label="摘要说明" min-width="240" />
+      <el-table-column prop="requestId" label="Request ID" width="150" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.requestId || '-' }}</template>
+      </el-table-column>
+      <el-table-column prop="summary" label="摘要说明" min-width="220" />
     </el-table>
 
     <el-pagination
@@ -236,8 +252,8 @@ onMounted(load)
 }
 
 .quick-chip.is-active {
-  background: #5b4be8;
-  border-color: #5b4be8;
+  background: var(--a-brand);
+  border-color: var(--a-brand);
   color: #ffffff;
 }
 

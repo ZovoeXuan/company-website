@@ -52,6 +52,15 @@ public class AuthController {
                                             @Valid @RequestBody ChangePasswordRequest body,
                                             HttpServletRequest request) {
         authService.changePassword(principal, body.oldPassword(), body.newPassword());
+        var session = request.getSession(false);
+        if (session != null) {
+            try {
+                session.invalidate();
+            } catch (IllegalStateException ignored) {
+                // 会话已在 revokeAll 中被清理
+            }
+        }
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
         return ApiResponse.ok(null, RequestIdFilter.currentId(request));
     }
 }

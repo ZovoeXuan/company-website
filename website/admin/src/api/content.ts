@@ -125,12 +125,44 @@ export function deleteContent(id: string, expectedLockVersion: number) {
   })
 }
 
-/** 一键克隆内容为新草稿副本 */
+export function reorderContents(payload: {
+  contentType: string
+  id?: string
+  targetPosition?: number
+  orderedIds?: string[]
+}) {
+  return request<{ total: number }>('/api/admin/contents/reorder', {
+    method: 'POST',
+    body: payload,
+  })
+}
+
+export interface ContentReferenceView {
+  sourceKind: string
+  sourceId: string
+  sourceKey?: string
+  sourceTitle: string
+  stage: string
+  fieldPath: string
+  adminPath?: string
+}
+
+export function contentReferences(id: string) {
+  return get<ContentReferenceView[]>(
+    `/api/admin/contents/${encodeURIComponent(id)}/references`,
+  )
+}
+
+/** 一键克隆内容为新草稿副本（安全截断标题长度） */
 export async function cloneContent(id: string) {
   const detail = await getContent(id)
+  const rawTitle = String(detail.draft.title || detail.content.title || '未命名')
+  const suffix = ' (副本)'
+  const maxBaseLen = detail.content.contentType === 'CUSTOMER' ? 60 - suffix.length : 100 - suffix.length
+  const safeTitle = `${rawTitle.slice(0, Math.max(1, maxBaseLen))}${suffix}`
   const clonedDraft: Record<string, unknown> = {
     ...detail.draft,
-    title: `${String(detail.draft.title || detail.content.title || '未命名')} (副本)`,
+    title: safeTitle,
   }
   return createContent(detail.content.contentType, clonedDraft)
 }
@@ -229,6 +261,19 @@ export function deleteMedia(id: string | number) {
   return request<void>(`/api/admin/media/${id}`, { method: 'DELETE' })
 }
 
+export function batchDeleteMedia(ids: Array<string | number>) {
+  return request<{ deletedCount: number }>('/api/admin/media/batch-delete', {
+    method: 'POST',
+    body: { ids: ids.map((v) => Number(v)) },
+  })
+}
+
+export function cleanupUnreferencedMedia() {
+  return request<{ deletedCount: number }>('/api/admin/media/cleanup-unreferenced', {
+    method: 'POST',
+  })
+}
+
 export function mediaReferences(id: string | number) {
-  return get<Array<Record<string, string>>>(`/api/admin/media/${id}/references`)
+  return get<ContentReferenceView[]>(`/api/admin/media/${id}/references`)
 }

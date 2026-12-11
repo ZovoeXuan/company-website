@@ -13,10 +13,11 @@ website/
       common/              统一响应、错误码、异常处理、requestId
       config/              安全基线
     src/main/resources/
-      db/migration/        Flyway 迁移（V1 业务表，V2 会话表，V3 媒体视频字段）
+      db/migration/        Flyway 迁移（V1 基线，V2 会话表，V3 视频字段，V4/V5 历史清理，V6 索引与类型化约束）
       application.yml
-  web/                     官网 Vue 3
-  admin/                   管理后台 Vue 3 + Element Plus
+  shared/                  官网与后台共享组件（如 ArticleBody.vue）
+  web/                     官网 Vue 3（按需路由懒加载，商务科技蓝视觉体系）
+  admin/                   管理后台 Vue 3 + Element Plus（含顶部轻量单源草稿预览壳）
 db/00-init-env.sql         本地建库与账号脚本（一次性，用 root 执行）
 ```
 
@@ -60,6 +61,8 @@ mysql -u root -p < ../db/00-init-env.sql
 | `CMS_MIGRATION_PASSWORD` | 空 | 迁移账号密码 |
 | `CMS_LEAD_ENCRYPTION_KEY` | 空 | 咨询手机号 AES-256-GCM 密钥，Base64 32 字节 |
 | `CMS_LEAD_HASH_KEY` | 空 | 幂等载荷与限流摘要 HMAC 密钥，Base64 32 字节 |
+| `CMS_COOKIE_SECURE` | `false` | 生产 HTTPS 部署请设为 `true`，开启 Session Cookie `Secure` 标记 |
+| `CMS_ALLOWED_ORIGINS` | 空 | 允许提交公开咨询表单的来源白名单（逗号分隔，空则按请求 Host 同源校验） |
 
 本机开发已创建 `server/src/main/resources/application-local.yml`（已被 .gitignore 排除），
 用 `--spring.profiles.active=local` 激活即可，不需要每次导出环境变量。
@@ -86,9 +89,15 @@ cd website/admin && npm install && npm run dev    # http://localhost:5174/admin/
 
 Vite 已把 `/api` 代理到 `127.0.0.1:8088`（与 `application-local.yml` 一致；若需以默认 `8080` 启动，请同步调整 `vite.config.ts`），开发期不需要处理跨域。
 
-### 3.4 构建产物
+### 3.4 自动化测试与构建产物
 
 ```bash
+# 单元测试
+cd website/server && ./mvnw test                   # 后端 JUnit 5 安全/媒体/加密/配置校验测试
+cd website/web    && npm test                      # 官网 URL 校验与 UUID 工具测试
+cd website/admin  && npm test                      # 后台 CSV 防注入与错误格式化测试
+
+# 构建产物
 cd website/server && ./mvnw -DskipTests package   # target/*.jar
 cd website/web    && npm run build                 # dist/
 cd website/admin  && npm run build                 # dist/，base 为 /admin/
@@ -104,7 +113,7 @@ cd website/admin  && npm run build                 # dist/，base 为 /admin/
 | 4 | 方案、案例、新闻、客户标识 | 完成：结构化字段、后台编辑与官网页面接入（`docs/stage4-verification.md`） |
 | 5 | 站点配置、导航、首页、单页 | 完成：配置与单页见 `docs/stage5a-verification.md`，首页编排与导航见 `docs/stage5b-verification.md` |
 | 6 | 咨询闭环 | 完成：官网表单、幂等与限流、后台线索处理（`docs/stage6-verification.md`） |
-| 7 | 联调、测试、部署、恢复 | 未开始 |
+| 7 | 安全加固、架构重构与自动化测试 | 完成：DOM 白名单清洗、无死锁限流、V6 索引与约束、官网/后台视觉收敛与组件化拆分、单源草稿预览壳、32 项自动化单元测试 |
 
 官网九个页面已完成，说明见 `docs/frontend-pages.md`；视觉与媒体增强见 `docs/ui-redesign.md`。
 页面数据全部来自 `/api/public/*`，示例数据层已删除；列表与详情区分加载、空态与请求失败三种状态。
@@ -159,8 +168,9 @@ CMS_INIT_USERNAME=admin CMS_INIT_PASSWORD='至少12位的密码' ./mvnw spring-b
 2. **TypeScript 6**：`baseUrl` 已废弃，路径别名改用 `paths` 相对 `tsconfig` 的写法。
 3. **MySQL 已升级到 8.4.13 LTS**：升级后复核了迁移校验、CHECK 约束、生成列、`cms_*` 账号认证插件与四字节字符往返，均正常；原先「8.0.46 代替 8.4」的偏差已消除。注意 8.4 默认禁用 `mysql_native_password`，新建账号必须使用 `caching_sha2_password`。
 4. **产品详情按 P0 做图文正文**：参考站的模块化区块（硬件卡片、角色价值拆分）列入二期，不在首版范围。
-5. **咨询表单在联系页内嵌，首页与详情页通过同一咨询弹窗打开**，与参考站「按钮跳转联系页」不同，属于本项目改进。
-6. **后台首版全量引入 Element Plus**，构建产物约 1 MB；上线前可改为按需引入。
+5. **咨询表单与短信验证策略**：咨询表单在联系页内嵌，首页与详情页通过同一咨询弹窗打开；按开发文档 §6.12 与 §7.2，首版 `formEnabled` 与 `smsVerifyEnabled` 默认均为 `false`，不接入假短信网关，依赖 IP/手机号 HMAC 限流、UUID 幂等与来源校验防护。
+6. **单源草稿预览工作台**：管理后台右上角与工作台顶部提供「实景预览工作台」入口（不在左侧主菜单占位），直接消费 `/api/admin/preview/home` 与 `/api/admin/preview/contents/{id}`，不再维护重复的演示模板。
+7. **路由与构建优化**：官网与后台全部视图页面均采用路由懒加载分包，统一使用商务科技蓝/深石板色（`#2563eb` / `#0f172a`）设计体系。
 
 ## 7. 安全注意
 

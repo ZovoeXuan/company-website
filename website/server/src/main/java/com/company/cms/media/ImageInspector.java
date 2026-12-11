@@ -4,7 +4,9 @@ import java.io.IOException;
 
 /**
  * 只读文件头判断图片格式与尺寸，不做整图解码：
- * 既避免解压炸弹，也不依赖 ImageIO 是否支持 WebP。
+ * - PNG：完整校验 8 字节魔数与 IHDR 块头；
+ * - JPEG：正确跳过 0xFF 填充字节与独立标记，在 SOS 前定位 SOF0..SOF15；
+ * - WebP：校验 RIFF/WEBP 与 VP8 / VP8L / VP8X 块头。
  */
 public final class ImageInspector {
 
@@ -18,7 +20,7 @@ public final class ImageInspector {
         if (data == null || data.length < 16) {
             throw new IOException("文件内容过短");
         }
-        if ((data[0] & 0xFF) == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G') {
+        if (isPng(data)) {
             return png(data);
         }
         if ((data[0] & 0xFF) == 0xFF && (data[1] & 0xFF) == 0xD8) {
@@ -30,9 +32,16 @@ public final class ImageInspector {
         throw new IOException("不是受支持的图片格式");
     }
 
+    private static boolean isPng(byte[] data) {
+        return data.length >= 24
+                && (data[0] & 0xFF) == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G'
+                && (data[4] & 0xFF) == 0x0D && (data[5] & 0xFF) == 0x0A
+                && (data[6] & 0xFF) == 0x1A && (data[7] & 0xFF) == 0x0A;
+    }
+
     private static ImageInfo png(byte[] data) throws IOException {
-        if (data.length < 24) {
-            throw new IOException("PNG 头部不完整");
+        if (data.length < 24 || data[12] != 'I' || data[13] != 'H' || data[14] != 'D' || data[15] != 'R') {
+            throw new IOException("PNG IHDR 头部不完整");
         }
         int width = readInt(data, 16);
         int height = readInt(data, 20);
@@ -41,23 +50,45 @@ public final class ImageInspector {
 
     private static ImageInfo jpeg(byte[] data) throws IOException {
         int index = 2;
-        while (index + 9 < data.length) {
+        while (index < data.length) {
             if ((data[index] & 0xFF) != 0xFF) {
+                throw new IOException("JPEG 标记结构异常");
+            }
+            // 跳过连续 0xFF 填充字节
+            while (index < data.length && (data[index] & 0xFF) == 0xFF) {
                 index++;
+            }
+            if (index >= data.length) {
+                break;
+            }
+            int marker = data[index] & 0xFF;
+            index++;
+
+            // 独立无长度段：TEM(01)、RST0..RST7(D0..D7)、SOI(D8)
+            if (marker == 0x01 || marker == 0xD8 || (marker >= 0xD0 && marker <= 0xD7)) {
                 continue;
             }
-            int marker = data[index + 1] & 0xFF;
-            // SOF0..SOF15，排除 DHT(C4)、JPG(C8)、DAC(CC)
-            if (marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) {
-                int height = ((data[index + 5] & 0xFF) << 8) | (data[index + 6] & 0xFF);
-                int width = ((data[index + 7] & 0xFF) << 8) | (data[index + 8] & 0xFF);
-                return new ImageInfo("jpg", "image/jpeg", width, height);
+            // EOI(D9) 或 SOS(DA) 之后是压缩图像数据流，不再含 SOF
+            if (marker == 0xD9 || marker == 0xDA) {
+                break;
             }
-            int length = ((data[index + 2] & 0xFF) << 8) | (data[index + 3] & 0xFF);
+            if (index + 2 > data.length) {
+                break;
+            }
+            int length = ((data[index] & 0xFF) << 8) | (data[index + 1] & 0xFF);
             if (length < 2) {
                 throw new IOException("JPEG 段长度异常");
             }
-            index += 2 + length;
+            // SOF0..SOF15，排除 DHT(C4)、JPG(C8)、DAC(CC)
+            if (marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) {
+                if (index + 7 > data.length) {
+                    throw new IOException("JPEG SOF 段不完整");
+                }
+                int height = ((data[index + 3] & 0xFF) << 8) | (data[index + 4] & 0xFF);
+                int width = ((data[index + 5] & 0xFF) << 8) | (data[index + 6] & 0xFF);
+                return new ImageInfo("jpg", "image/jpeg", width, height);
+            }
+            index += length;
         }
         throw new IOException("未找到 JPEG 尺寸信息");
     }

@@ -5,60 +5,143 @@ import { getSite } from '@/api/public'
 import { openConsult } from '@/composables/consult'
 import { openVideo } from '@/composables/videoModal'
 import { useRealtimeSync } from '@/composables/useRealtimeSync'
+import { HOME_FEATURE_ITEMS } from '@/data/homeFeatures'
 import { resolvePublicPhone } from '@/utils/siteDisplay'
 import type { MegaColumn, MegaSubItem, NavItem, SiteConfig } from '@/data/types'
+
+interface HeaderMegaColumn extends MegaColumn {
+  key?: string
+  url?: string
+}
+
+const props = defineProps<{
+  siteName?: string
+  nav?: NavItem[]
+  logoUrl?: string | null
+  logoAlt?: string
+  megaColumns?: MegaColumn[]
+  megaCta?: { text: string; linkText: string } | null
+}>()
 
 const route = useRoute()
 const site = ref<SiteConfig | null>(null)
 const mobileOpen = ref(false)
+const mobileServicesOpen = ref(false)
 const scrolled = ref(false)
 const megaOpen = ref(false)
 let megaTimer: ReturnType<typeof setTimeout> | null = null
 
 const isHomeTop = computed(() => route.path === '/' && !scrolled.value && !megaOpen.value)
 
+const resolvedLogoUrl = computed(() => {
+  if (props.logoUrl === '' || site.value?.logoUrl === '') return ''
+  return props.logoUrl || site.value?.logoUrl || '/images/brand-logo.png'
+})
+
 const defaultNavItems: NavItem[] = [
   { label: '首页', path: '/' },
-  { label: '产品中心', path: '/products' },
-  { label: '解决方案', path: '/solutions' },
+  { label: '数字供应链服务', path: '/products' },
   { label: '客户案例', path: '/cases' },
   { label: '新闻中心', path: '/news' },
   { label: '关于我们', path: '/about' },
   { label: '联系我们', path: '/contact' },
 ]
 
+const LEGACY_PRODUCT_LABELS = new Set(['产品', '产品中心'])
+const LEGACY_NEWS_LABELS = new Set(['新闻', '新闻动态', '新闻资讯'])
+
 const navItems = computed<NavItem[]>(() => {
-  const items = site.value?.nav
-  if (items && items.length > 0) return items
-  return defaultNavItems
+  const source =
+    props.nav && props.nav.length > 0
+      ? props.nav
+      : site.value?.nav && site.value.nav.length > 0
+        ? site.value.nav
+        : defaultNavItems
+  return source.map((item) => {
+    const p = (item.path || item.url || '').trim()
+    const rawLabel = item.label.trim()
+    if (
+      item.linkType === 'MEGA' ||
+      LEGACY_PRODUCT_LABELS.has(rawLabel) ||
+      (p === '/products' && rawLabel.includes('产品'))
+    ) {
+      return {
+        ...item,
+        label: LEGACY_PRODUCT_LABELS.has(rawLabel) ? '数字供应链服务' : item.label,
+      }
+    }
+    if (p === '/news' || LEGACY_NEWS_LABELS.has(rawLabel)) {
+      return {
+        ...item,
+        label: LEGACY_NEWS_LABELS.has(rawLabel) || rawLabel === '新闻中心' ? '新闻中心' : item.label,
+        children: undefined,
+      }
+    }
+    return item
+  })
 })
 
-const megaColumns = computed<MegaColumn[]>(() => {
-  const configured = site.value?.megaColumns
-  if (configured && configured.length > 0) return configured
-  const prodItem = site.value?.nav?.find(
-    (item) => item.path === '/products' || item.label.includes('产品'),
-  )
-  if (prodItem?.children && prodItem.children.length > 0) {
-    return [
-      {
-        title: prodItem.label || '产品与方案',
-        items: prodItem.children.map((ch) => ({
-          label: ch.label,
-          path: ch.path || ch.url || '/products',
-        })),
-      },
-    ]
+const featureMegaColumns = computed<HeaderMegaColumn[]>(() =>
+  HOME_FEATURE_ITEMS.map((item) => ({
+    key: item.key,
+    title: item.title,
+    url: item.url,
+    items: item.subItems,
+  })),
+)
+
+const megaColumns = computed<HeaderMegaColumn[]>(() => {
+  const configured =
+    props.megaColumns && props.megaColumns.length > 0
+      ? props.megaColumns
+      : site.value?.megaColumns && site.value.megaColumns.length > 0
+        ? site.value.megaColumns
+        : null
+  if (!configured) {
+    return featureMegaColumns.value
   }
-  return []
+  return configured.map((col, idx) => {
+    const matched =
+      HOME_FEATURE_ITEMS.find((f) => f.title === col.title.trim()) ??
+      HOME_FEATURE_ITEMS[idx]
+    return {
+      key: `mega-col-${idx}`,
+      title: col.title,
+      url: col.url?.trim() || matched?.url || '/services/supply-chain',
+      items: col.items ?? [],
+    }
+  })
 })
 
 const hasMegaMenu = computed(() => megaColumns.value.length > 0)
 
+function getItemPath(item: NavItem): string {
+  const p = (item.path || item.url || '').trim()
+  if (p && p !== '#') return p
+  if (item.label.includes('数字供应链') || item.label.includes('产品')) return '/products'
+  if (item.label.includes('方案')) return '/services/supply-chain'
+  if (item.label.includes('案例')) return '/cases'
+  if (item.label.includes('新闻')) return '/news'
+  if (item.label.includes('关于')) return '/about'
+  if (item.label.includes('首页')) return '/'
+  if (item.children && item.children.length > 0) {
+    const validChild = item.children.find((c) => c.path || c.url)
+    if (validChild) return (validChild.path || validChild.url || '').trim()
+  }
+  return ''
+}
+
 function isMegaTrigger(item: NavItem) {
+  const p = getItemPath(item)
+  if (p === '/news' || item.label.includes('新闻')) return false
   return (
     hasMegaMenu.value &&
-    (item.path === '/products' || item.label.includes('产品') || Boolean(item.children?.length))
+    (item.linkType === 'MEGA' ||
+      p === '/products' ||
+      p.startsWith('/services/') ||
+      item.label.includes('数字供应链') ||
+      item.label.includes('产品') ||
+      Boolean(item.children?.length))
   )
 }
 
@@ -82,21 +165,86 @@ function handleSubItemClick(sub: MegaSubItem) {
   }
 }
 
+function handleMegaLinkClick(targetPath?: string) {
+  megaOpen.value = false
+  if (targetPath && targetPath === route.fullPath && targetPath.includes('section=')) {
+    window.dispatchEvent(new CustomEvent('sc-scroll-section'))
+  }
+}
+
+function handleMobileServiceLinkClick(targetPath?: string) {
+  mobileOpen.value = false
+  mobileServicesOpen.value = false
+  if (targetPath && targetPath === route.fullPath && targetPath.includes('section=')) {
+    window.dispatchEvent(new CustomEvent('sc-scroll-section'))
+  }
+}
+
 function isExternal(item: NavItem) {
   const targetUrl = item.url || item.path || ''
   return item.linkType === 'URL' || /^https?:\/\//i.test(targetUrl)
 }
 
-function isActive(path: string) {
-  if (path === '/') return route.path === '/'
-  return route.path === path || route.path.startsWith(`${path}/`)
+function isItemActive(item: NavItem): boolean {
+  const currentPath = route.path
+  const targetPath = getItemPath(item)
+
+  // 首页：只有当当前路由严格为 '/' 时才激活
+  if (targetPath === '/' || item.label === '首页') {
+    return currentPath === '/'
+  }
+
+  // 处于首页时，其他任何菜单绝对不激活
+  if (currentPath === '/') {
+    return false
+  }
+
+  // 数字供应链服务顶栏项：匹配所有 /services/* 展示页与 /products* 页面
+  if (
+    targetPath === '/products' ||
+    targetPath.startsWith('/services/') ||
+    item.label.includes('数字供应链') ||
+    item.label.includes('产品')
+  ) {
+    if (
+      currentPath === '/services' ||
+      currentPath.startsWith('/services/') ||
+      currentPath === '/products' ||
+      currentPath.startsWith('/products/')
+    ) {
+      return true
+    }
+  }
+
+  // 无有效路径不激活
+  if (!targetPath) {
+    return false
+  }
+
+  // 精确匹配当前路由或以 targetPath/ 开头（如 /products 匹配 /products/3）
+  if (currentPath === targetPath || currentPath.startsWith(`${targetPath}/`)) {
+    return true
+  }
+
+  // 检查直接子级 children 是否包含当前路由
+  if (item.children && item.children.length > 0) {
+    const hasMatchingChild = item.children.some((child) => {
+      const cp = (child.path || child.url || '').trim()
+      if (!cp || cp === '/') return false
+      return currentPath === cp || currentPath.startsWith(`${cp}/`)
+    })
+    if (hasMatchingChild) return true
+  }
+
+  return false
 }
 
 function handleCta() {
   mobileOpen.value = false
+  mobileServicesOpen.value = false
   megaOpen.value = false
   openConsult({
-    sourcePosition: 'HEADER',
+    sourcePosition: 'NAVIGATION',
     title: '预约方案咨询',
   })
 }
@@ -113,6 +261,7 @@ watch(
   () => route.fullPath,
   () => {
     mobileOpen.value = false
+    mobileServicesOpen.value = false
     megaOpen.value = false
   },
 )
@@ -151,21 +300,19 @@ onBeforeUnmount(() => {
       <div class="site-header__left">
         <RouterLink to="/" class="brand" aria-label="返回首页">
           <img
-            v-if="site?.logoUrl"
-            :src="site.logoUrl"
-            :alt="site.logoAlt || site.siteName || '企业官网'"
+            v-if="resolvedLogoUrl"
+            :src="resolvedLogoUrl"
+            :alt="props.logoAlt || site?.logoAlt || props.siteName || site?.siteName || '鑫链科技'"
             class="brand__img"
           />
-          <span v-else class="brand__text">
-            {{ site?.siteName || '企业官网' }}
-          </span>
+          <span v-else class="brand__text-fallback">{{ props.siteName || site?.siteName || '鑫链科技' }}</span>
         </RouterLink>
 
         <nav class="primary-nav" aria-label="主导航">
           <ul class="primary-nav__list">
             <li
               v-for="item in navItems"
-              :key="item.label + item.path"
+              :key="item.label + (item.path || '')"
               class="primary-nav__item"
               @mouseenter="isMegaTrigger(item) ? openMega() : (megaOpen = false)"
               @mouseleave="isMegaTrigger(item) ? closeMegaDelayed() : undefined"
@@ -179,33 +326,29 @@ onBeforeUnmount(() => {
               >
                 <span>{{ item.label }}</span>
               </a>
+              <span
+                v-else-if="isMegaTrigger(item)"
+                role="button"
+                tabindex="0"
+                class="primary-nav__link primary-nav__link--trigger"
+                :class="{
+                  'is-active': isItemActive(item),
+                  'is-mega-open': megaOpen,
+                }"
+                @click.prevent="openMega"
+                @keydown.enter.prevent="openMega"
+              >
+                {{ item.label }}
+              </span>
               <RouterLink
                 v-else
-                :to="item.path"
+                :to="getItemPath(item)"
                 class="primary-nav__link"
                 :class="{
-                  'is-active': isActive(item.path) || (isMegaTrigger(item) && megaOpen),
+                  'is-active': isItemActive(item),
                 }"
               >
                 <span>{{ item.label }}</span>
-                <svg
-                  v-if="isMegaTrigger(item)"
-                  class="primary-nav__caret"
-                  :class="{ 'is-open': megaOpen }"
-                  width="10"
-                  height="6"
-                  viewBox="0 0 10 6"
-                  fill="none"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M1 1L5 5L9 1"
-                    stroke="currentColor"
-                    stroke-width="1.5"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  />
-                </svg>
               </RouterLink>
             </li>
           </ul>
@@ -242,7 +385,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 多列下拉面板：仅当后台配置了 megaColumns 或子菜单时渲染 -->
+    <!-- 多列下拉面板：与数字供应链服务 4 套专题展示页直连 -->
     <Transition name="mega-fade">
       <div
         v-if="megaOpen && hasMegaMenu"
@@ -251,8 +394,14 @@ onBeforeUnmount(() => {
         @mouseleave="closeMegaDelayed"
       >
         <div class="mega-panel__inner">
-          <div v-for="col in megaColumns" :key="col.title" class="mega-col">
-            <h3 class="mega-col__title">{{ col.title }}</h3>
+          <div v-for="col in megaColumns" :key="col.key || col.title" class="mega-col">
+            <RouterLink
+              :to="col.url || '/services/supply-chain'"
+              class="mega-col__title"
+              @click="megaOpen = false"
+            >
+              {{ col.title }}
+            </RouterLink>
             <div class="mega-col__divider"></div>
             <ul class="mega-col__list">
               <li v-for="sub in col.items" :key="sub.label" class="mega-col__item">
@@ -262,21 +411,17 @@ onBeforeUnmount(() => {
                   class="mega-link"
                   @click.prevent="handleSubItemClick(sub)"
                 >
-                  <div class="mega-link__title-row">
-                    <span class="mega-link__name">{{ sub.label }}</span>
-                    <span v-if="sub.tag" class="mega-link__badge">{{ sub.tag }}</span>
-                  </div>
+                  <span class="mega-link__name">{{ sub.label }}</span>
+                  <span v-if="sub.tag" class="mega-link__badge">{{ sub.tag }}</span>
                 </a>
                 <RouterLink
                   v-else
-                  :to="sub.path || '/products'"
+                  :to="sub.path || '/services/supply-chain'"
                   class="mega-link"
-                  @click="megaOpen = false"
+                  @click="handleMegaLinkClick(sub.path || '/services/supply-chain')"
                 >
-                  <div class="mega-link__title-row">
-                    <span class="mega-link__name">{{ sub.label }}</span>
-                    <span v-if="sub.tag" class="mega-link__badge">{{ sub.tag }}</span>
-                  </div>
+                  <span class="mega-link__name">{{ sub.label }}</span>
+                  <span v-if="sub.tag" class="mega-link__badge">{{ sub.tag }}</span>
                 </RouterLink>
               </li>
             </ul>
@@ -288,8 +433,66 @@ onBeforeUnmount(() => {
     <!-- 移动端抽屉 -->
     <div v-if="mobileOpen" id="mobile-drawer" class="mobile-drawer">
       <ul class="mobile-drawer__list">
-        <li v-for="item in navItems" :key="item.label + item.path">
-          <RouterLink :to="item.path" class="mobile-drawer__link">
+        <li v-for="item in navItems" :key="item.label + (item.path || '')">
+          <a
+            v-if="isExternal(item)"
+            :href="item.url || item.path"
+            :target="item.newWindow ? '_blank' : undefined"
+            :rel="item.newWindow ? 'noopener noreferrer' : undefined"
+            class="mobile-drawer__link"
+            @click="mobileOpen = false"
+          >
+            {{ item.label }}
+          </a>
+          <div v-else-if="isMegaTrigger(item)" class="mobile-drawer__accordion">
+            <button
+              type="button"
+              class="mobile-drawer__link mobile-drawer__accordion-btn"
+              :class="{ 'is-active': isItemActive(item) }"
+              :aria-expanded="mobileServicesOpen"
+              @click="mobileServicesOpen = !mobileServicesOpen"
+            >
+              <span>{{ item.label }}</span>
+              <span
+                class="mobile-drawer__chevron"
+                :class="{ 'is-open': mobileServicesOpen }"
+                aria-hidden="true"
+              ></span>
+            </button>
+            <div v-if="mobileServicesOpen" class="mobile-drawer__subpanel">
+              <div
+                v-for="col in megaColumns"
+                :key="col.key || col.title"
+                class="mobile-drawer__group"
+              >
+                <RouterLink
+                  :to="col.url || '/services/supply-chain'"
+                  class="mobile-drawer__col-title"
+                  @click="handleMobileServiceLinkClick(col.url || '/services/supply-chain')"
+                >
+                  {{ col.title }}
+                </RouterLink>
+                <div class="mobile-drawer__sublinks">
+                  <RouterLink
+                    v-for="sub in col.items"
+                    :key="sub.label"
+                    :to="sub.path || '/services/supply-chain'"
+                    class="mobile-drawer__sublink"
+                    @click="handleMobileServiceLinkClick(sub.path || '/services/supply-chain')"
+                  >
+                    {{ sub.label }}
+                  </RouterLink>
+                </div>
+              </div>
+            </div>
+          </div>
+          <RouterLink
+            v-else
+            :to="getItemPath(item)"
+            class="mobile-drawer__link"
+            :class="{ 'is-active': isItemActive(item) }"
+            @click="mobileOpen = false"
+          >
             {{ item.label }}
           </RouterLink>
         </li>
@@ -317,66 +520,68 @@ onBeforeUnmount(() => {
   left: 0;
   right: 0;
   z-index: 60;
-  height: 68px;
-  transition: background-color 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease;
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid #e2e8f0;
-  color: #0f172a;
+  height: 88px;
+  transition: background-color 0.22s ease, box-shadow 0.22s ease;
+  background: #ffffff;
+  border-bottom: none;
+  color: #333333;
+  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.16);
 }
 
 .site-header.is-home-top {
-  background: rgba(15, 23, 42, 0.45);
-  backdrop-filter: blur(8px);
-  border-bottom-color: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
+  background: #ffffff;
+  border-bottom: none;
+  color: #333333;
 }
 
 .site-header.is-scrolled {
-  background: rgba(255, 255, 255, 0.98);
-  color: #0f172a;
-  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05);
+  background: #ffffff;
+  color: #333333;
+  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.16);
 }
 
 .site-header__bar {
-  max-width: 1380px;
-  height: 68px;
-  margin: 0 auto;
-  padding: 0 32px;
+  width: 100%;
+  max-width: none;
+  height: 88px;
+  padding: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 24px;
+  gap: 0;
+  box-sizing: border-box;
 }
 
 .site-header__left {
   display: flex;
   align-items: center;
-  gap: 36px;
+  gap: 0;
   height: 100%;
 }
 
 .brand {
+  min-width: 330px;
+  height: 100%;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   text-decoration: none;
   flex-shrink: 0;
 }
 
 .brand__img {
-  height: 32px;
+  height: 50px;
   width: auto;
+  display: block;
+  object-fit: contain;
 }
 
-.brand__text {
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  color: var(--c-brand);
-}
-
-.site-header.is-home-top .brand__text {
-  color: #ffffff;
+@media (max-width: 1320px) {
+  .brand {
+    min-width: 240px;
+    padding-left: 20px;
+    justify-content: flex-start;
+  }
 }
 
 .primary-nav {
@@ -386,7 +591,7 @@ onBeforeUnmount(() => {
 .primary-nav__list {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 0;
   height: 100%;
   list-style: none;
   margin: 0;
@@ -394,6 +599,7 @@ onBeforeUnmount(() => {
 }
 
 .primary-nav__item {
+  position: relative;
   height: 100%;
   display: flex;
   align-items: center;
@@ -401,135 +607,183 @@ onBeforeUnmount(() => {
 
 .primary-nav__link {
   position: relative;
-  height: 100%;
-  padding: 0 14px;
+  height: 50px;
+  line-height: 50px;
+  padding: 0 20px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 14px;
-  font-weight: 500;
-  color: inherit;
-  transition: color 0.18s ease;
+  font-size: 16px;
+  font-weight: 400;
+  letter-spacing: normal;
+  color: #333333;
+  text-decoration: none;
+  transition: color 0.2s ease;
+  white-space: nowrap;
 }
 
-.primary-nav__link::after {
-  content: '';
-  position: absolute;
-  left: 14px;
-  right: 14px;
-  bottom: 0;
-  height: 2px;
-  background: var(--c-brand);
-  transform: scaleX(0);
-  transition: transform 0.2s ease;
+.primary-nav__link--trigger {
+  cursor: pointer;
+  user-select: none;
 }
 
-.site-header.is-home-top .primary-nav__link::after {
-  background: #ffffff;
+@media (max-width: 1320px) {
+  .primary-nav__link {
+    padding: 0 14px;
+  }
 }
 
-.primary-nav__link:hover::after,
-.primary-nav__link.is-active::after {
-  transform: scaleX(1);
+.primary-nav__link:hover,
+.primary-nav__link.is-mega-open {
+  color: var(--c-brand);
 }
 
 .primary-nav__link.is-active {
-  font-weight: 600;
+  font-weight: 400;
   color: var(--c-brand);
 }
 
 .site-header.is-home-top .primary-nav__link.is-active {
-  color: #ffffff;
-}
-
-.primary-nav__caret {
-  transition: transform 0.2s ease;
-  opacity: 0.75;
-}
-
-.primary-nav__caret.is-open {
-  transform: rotate(180deg);
+  color: var(--c-brand);
 }
 
 .site-header__right {
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 20px;
+  margin-right: 100px;
+}
+
+@media (max-width: 1320px) {
+  .site-header__right {
+    margin-right: 36px;
+  }
 }
 
 .header-hotline {
   display: inline-flex;
   align-items: center;
-  font-size: 13.5px;
-  color: inherit;
+  font-size: 14px;
+  color: #475569;
   text-decoration: none;
   white-space: nowrap;
 }
 
 .header-hotline__label {
-  opacity: 0.75;
+  opacity: 0.8;
 }
 
 .header-hotline__num {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  color: #0f172a;
 }
 
 .header-cta {
-  height: 36px;
-  padding: 0 18px;
+  width: 146px;
+  height: 38px;
+  line-height: 38px;
+  padding: 0;
   border: none;
-  border-radius: 6px;
-  background: var(--c-brand);
+  border-radius: 19px;
+  background: var(--c-brand, #2563eb);
   color: #ffffff;
-  font-size: 13.5px;
-  font-weight: 600;
+  font-size: 16px;
+  font-weight: 400;
   cursor: pointer;
-  transition: background-color 0.18s ease;
+  transition: background-color 0.2s ease, opacity 0.2s ease;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .header-cta:hover {
-  background: var(--c-brand-dark);
+  background: var(--c-brand-dark, #1d4ed8);
 }
 
 .header-cta--full {
   width: 100%;
   height: 42px;
+  border-radius: 21px;
+}
+
+.brand__text-fallback {
+  display: inline-flex;
+  align-items: center;
+  height: 44px;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #1d2129;
+  white-space: nowrap;
 }
 
 .mega-panel {
   position: absolute;
-  top: 68px;
+  top: 88px;
   left: 0;
   right: 0;
   background: #ffffff;
-  color: #0f172a;
-  border-bottom: 1px solid #e2e8f0;
-  box-shadow: 0 16px 36px rgba(15, 23, 42, 0.08);
-  padding: 28px 0 32px;
+  border: none;
+  box-shadow: 0 2px 12px 0 rgba(0, 0, 0, 0.1);
+  padding: 12px 32px 24px;
+  box-sizing: border-box;
 }
 
 .mega-panel__inner {
-  max-width: 1240px;
+  width: 100%;
+  max-width: 1244px;
   margin: 0 auto;
-  padding: 0 32px;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 32px;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 24px 68px;
+  box-sizing: border-box;
+}
+
+.mega-col {
+  flex: 0 0 260px;
+  width: 260px;
+  text-align: left;
+}
+
+@media (max-width: 1320px) {
+  .mega-panel {
+    padding: 12px 20px 22px;
+  }
+
+  .mega-panel__inner {
+    max-width: 1184px;
+    gap: 22px 48px;
+  }
 }
 
 .mega-col__title {
-  font-size: 14px;
-  font-weight: 700;
-  color: #0f172a;
-  margin: 0 0 10px;
+  display: block;
+  font-size: 20px;
+  font-weight: 400;
+  line-height: 50px;
+  color: #000000;
+  text-align: center;
+  text-decoration: none;
+  margin: 0 0 10px 0;
+  padding: 0;
+  transition: color 0.2s ease;
+  cursor: pointer;
+}
+
+.mega-col__title:hover {
+  color: var(--c-brand);
 }
 
 .mega-col__divider {
+  width: 100%;
   height: 1px;
-  background: #e2e8f0;
-  margin-bottom: 12px;
+  background-color: #bcbec2;
+  border: none;
+  margin-bottom: 16px;
 }
 
 .mega-col__list {
@@ -537,32 +791,33 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: 0;
   display: flex;
-  flex-direction: column;
-  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px 24px;
 }
 
 .mega-link {
-  display: block;
-  padding: 6px 8px;
-  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+  background: transparent;
   text-decoration: none;
-  transition: background-color 0.15s ease;
 }
 
 .mega-link:hover {
-  background: #f8fafc;
-}
-
-.mega-link__title-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  background: transparent;
 }
 
 .mega-link__name {
-  font-size: 14px;
-  font-weight: 600;
-  color: #0f172a;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 2.3;
+  color: #666666;
+  white-space: nowrap;
+  transition: color 0.2s ease;
 }
 
 .mega-link:hover .mega-link__name {
@@ -613,6 +868,8 @@ onBeforeUnmount(() => {
   color: #0f172a;
   border-bottom: 1px solid #e2e8f0;
   padding: 16px 24px 24px;
+  max-height: calc(100dvh - 88px);
+  overflow-y: auto;
 }
 
 .mobile-drawer__list {
@@ -628,6 +885,85 @@ onBeforeUnmount(() => {
   font-size: 15px;
   font-weight: 500;
   color: #0f172a;
+}
+
+.mobile-drawer__accordion-btn {
+  width: 100%;
+  background: transparent;
+  border-top: none;
+  border-left: none;
+  border-right: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.mobile-drawer__chevron {
+  width: 8px;
+  height: 8px;
+  border-right: 1.8px solid currentColor;
+  border-bottom: 1.8px solid currentColor;
+  transform: rotate(45deg);
+  transition: transform 0.2s ease;
+  margin-right: 4px;
+}
+
+.mobile-drawer__chevron.is-open {
+  transform: rotate(-135deg);
+}
+
+.mobile-drawer__subpanel {
+  padding: 10px 12px 14px;
+  background: #f8fafc;
+  border-bottom: 1px solid #f1f5f9;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mobile-drawer__group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mobile-drawer__col-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: #0f172a;
+  line-height: 1.5;
+  transition: color 0.2s ease;
+}
+
+.mobile-drawer__col-title:hover {
+  color: var(--c-brand, #2563eb);
+}
+
+.mobile-drawer__sublinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding-left: 10px;
+  border-left: 2px solid #cbd5e1;
+}
+
+.mobile-drawer__sublink {
+  font-size: 13.5px;
+  color: #475569;
+  line-height: 1.8;
+  transition: color 0.2s ease;
+}
+
+.mobile-drawer__sublink:hover {
+  color: var(--c-brand, #2563eb);
+}
+
+.mobile-drawer__link.is-active {
+  color: #2563eb;
+  font-weight: 600;
 }
 
 .mobile-drawer__foot {
@@ -653,6 +989,26 @@ onBeforeUnmount(() => {
   }
   .site-header__bar {
     padding: 0 20px;
+  }
+  .brand {
+    min-width: auto;
+    padding-left: 0;
+  }
+  .site-header__right {
+    margin-right: 0;
+  }
+  .header-cta {
+    width: 112px;
+    height: 36px;
+    line-height: 36px;
+    font-size: 14px;
+    border-radius: 18px;
+  }
+}
+
+@media (max-width: 767px) {
+  .brand__img {
+    height: 36px;
   }
 }
 </style>

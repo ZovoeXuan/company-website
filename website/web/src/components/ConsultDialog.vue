@@ -20,12 +20,10 @@ watch(
     if (open) {
       triggerEl = document.activeElement instanceof HTMLElement ? document.activeElement : null
       document.addEventListener('keydown', onKeydown)
-      document.body.style.overflow = 'hidden'
       await nextTick()
       modalRef.value?.focus()
     } else {
       document.removeEventListener('keydown', onKeydown)
-      document.body.style.overflow = ''
       await nextTick()
       triggerEl?.focus?.()
       triggerEl = null
@@ -35,7 +33,6 @@ watch(
 
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeydown)
-  document.body.style.overflow = ''
 })
 </script>
 
@@ -91,6 +88,8 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   padding: 20px;
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 .trial-modal {
@@ -102,6 +101,7 @@ onBeforeUnmount(() => {
   padding: 36px 40px 38px;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.24);
   outline: none;
+  overscroll-behavior: contain;
 }
 
 .trial-modal__close {

@@ -67,6 +67,15 @@ public class CategoryRepository {
         return rows.stream().findFirst();
     }
 
+    public List<CategoryRow> findByIds(java.util.Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        String placeholders = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
+        return jdbc.query("SELECT * FROM cms_category WHERE deleted = 0 AND id IN (" + placeholders + ")",
+                mapper, ids.toArray());
+    }
+
     public long insert(ContentType type, JsonNode draft, Long actorId) {
         String sql = """
                 INSERT INTO cms_category
@@ -157,6 +166,14 @@ public class CategoryRepository {
         Long count = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM cms_content
                  WHERE published_category_id = ? AND publication_status = 'PUBLISHED' AND deleted = 0
+                """, Long.class, categoryId);
+        return count == null ? 0 : count;
+    }
+
+    public long countAnyPublishedCategoryReferences(Long categoryId) {
+        Long count = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM cms_content
+                 WHERE published_category_id = ? AND deleted = 0
                 """, Long.class, categoryId);
         return count == null ? 0 : count;
     }

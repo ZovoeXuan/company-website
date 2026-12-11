@@ -60,107 +60,107 @@ onMounted(reloadFooterConfig)
 
 <template>
   <footer class="site-footer" role="contentinfo">
-    <div class="site-footer__container">
-      <div class="site-footer__main">
-        <!-- 左侧：品牌信息、服务热线、二维码与联系邮箱 -->
-        <div class="site-footer__contact">
-          <RouterLink to="/" class="footer-brand">
-            <img
-              v-if="site?.logoUrl"
-              :src="site.logoUrl"
-              :alt="site.logoAlt || site.siteName || '企业官网'"
-              class="footer-brand__img"
-            />
-            <span v-else class="footer-brand__text">{{ site?.siteName || '企业官网' }}</span>
-          </RouterLink>
+    <div class="g7-footer__container">
+      <div class="g7-footer__main">
+        <!-- 最左侧：品牌标识 -->
+        <RouterLink to="/" class="foot_logo" aria-label="返回首页">
+          <img
+            v-if="site?.logoUrl"
+            :src="site.logoUrl"
+            :alt="site.logoAlt || site.siteName || '企业官网'"
+            class="foot_logo__img"
+          />
+          <span v-else class="foot_logo__text">{{ site?.siteName || '鑫链科技' }}</span>
+        </RouterLink>
 
-          <p v-if="site?.slogan" class="footer-desc">
-            {{ site.slogan }}
-          </p>
+        <!-- 中部：可调顺序的页脚导航分组 -->
+        <nav v-if="footerGroups.length > 0" class="footMenu" aria-label="页脚导航">
+          <dl v-for="group in footerGroups" :key="group.title" class="footMenu__col">
+            <dt>{{ group.title }}</dt>
+            <dd v-for="link in group.links" :key="link.label + link.path">
+              <a
+                v-if="isExternal(link)"
+                :href="link.url || link.path"
+                :target="link.newWindow ? '_blank' : undefined"
+                :rel="link.newWindow ? 'noopener noreferrer' : undefined"
+                class="foot_a2"
+              >
+                {{ link.label }}
+              </a>
+              <RouterLink v-else :to="link.path" class="foot_a2">
+                {{ link.label }}
+              </RouterLink>
+            </dd>
+          </dl>
+        </nav>
 
-          <div v-if="servicePhone" class="footer-hotline">
-            <span class="footer-hotline__label">咨询热线</span>
-            <a :href="`tel:${servicePhone.replace(/[\s-]/g, '')}`" class="footer-hotline__number">
-              {{ servicePhone }}
-            </a>
-          </div>
+        <!-- 右侧固定区：联系我们 / 关注我们 / 网站语言与版权 -->
+        <div class="g7-footer__right">
+          <dl class="footLx">
+            <dt>联系我们</dt>
+            <template v-for="(item, idx) in contactEmails" :key="idx">
+              <dd class="footLx__row">
+                <a :href="`mailto:${item.email}`" class="footLx__mail">{{ item.email }}</a>
+                <p v-if="item.desc" class="footLx__desc">{{ item.desc }}</p>
+              </dd>
+            </template>
+            <dd v-if="servicePhone" class="footLx__row">
+              <a :href="`tel:${servicePhone.replace(/[\s-]/g, '')}`" class="footLx__mail">
+                {{ servicePhone }}
+              </a>
+              <p class="footLx__desc">咨询热线</p>
+            </dd>
+            <dd
+              v-if="site?.contact?.address && !isPlaceholderContact(site.contact.address)"
+              class="footLx__addr"
+            >
+              地址：{{ site.contact.address }}
+            </dd>
+          </dl>
 
-          <div v-if="qrList.length > 0" class="footer-qrs">
-            <div v-for="qr in qrList" :key="qr.label" class="footer-qr">
-              <div class="footer-qr__box">
-                <img :src="qr.imageUrl || ''" :alt="qr.label" class="footer-qr__img" />
+          <dl v-if="qrList.length > 0" class="footGz">
+            <dt>关注我们</dt>
+            <dd class="footGzItms">
+              <div v-for="qr in qrList" :key="qr.label" class="footGz__item">
+                <div class="footGz__box">
+                  <img :src="qr.imageUrl || ''" :alt="qr.label" class="footGz__img" />
+                </div>
+                <span class="footGz__label">{{ qr.label }}</span>
               </div>
-              <span class="footer-qr__label">{{ qr.label }}</span>
-            </div>
-          </div>
+            </dd>
+          </dl>
 
-          <ul v-if="contactEmails.length > 0" class="footer-emails">
-            <li v-for="(item, idx) in contactEmails" :key="idx">
-              <a :href="`mailto:${item.email}`" class="footer-emails__addr">{{ item.email }}</a>
-              <span v-if="item.desc" class="footer-emails__desc">（{{ item.desc }}）</span>
-            </li>
-          </ul>
-
-          <p
-            v-if="site?.contact?.address && !isPlaceholderContact(site.contact.address)"
-            class="footer-address"
-          >
-            地址：{{ site.contact.address }}
-          </p>
-        </div>
-
-        <!-- 右侧：后台配置的页脚导航分组（未配置时不伪造分组） -->
-        <div v-if="footerGroups.length > 0" class="site-footer__columns">
-          <div v-for="group in footerGroups" :key="group.title" class="footer-col">
-            <h3 class="footer-col__title">{{ group.title }}</h3>
-            <ul class="footer-col__list">
-              <li v-for="link in group.links" :key="link.label + link.path">
-                <a
-                  v-if="isExternal(link)"
-                  :href="link.url || link.path"
-                  :target="link.newWindow ? '_blank' : undefined"
-                  :rel="link.newWindow ? 'noopener noreferrer' : undefined"
-                  class="footer-col__link"
-                >
-                  {{ link.label }}
-                </a>
-                <RouterLink v-else :to="link.path" class="footer-col__link">
-                  {{ link.label }}
-                </RouterLink>
-              </li>
-            </ul>
-          </div>
-        </div>
-      </div>
-
-      <!-- 底部版权与备案栏 -->
-      <div class="site-footer__bottom">
-        <div class="site-footer__legal">
-          <span>
-            {{
-              site?.footer?.copyright ||
-              `© ${new Date().getFullYear()} ${site?.siteName || ''} 保留所有权利`
-            }}
-          </span>
-          <a
-            v-if="site?.footer?.icp"
-            :href="site.footer.icpUrl || 'https://beian.miit.gov.cn'"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="footer-legal-link"
-          >
-            {{ site.footer.icp }}
-          </a>
-          <a
-            v-if="site?.footer?.policeText"
-            :href="site.footer.policeUrl || 'https://www.beian.gov.cn'"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="footer-legal-link"
-          >
-            {{ site.footer.policeText }}
-          </a>
-          <RouterLink to="/privacy" class="footer-legal-link">隐私说明</RouterLink>
+          <dl class="footLan">
+            <dt>网站语言</dt>
+            <dd class="footLan__lang">中文</dd>
+            <dd class="footLan__legal">
+              <RouterLink to="/privacy" class="foot_a2">隐私保护说明</RouterLink>
+              <a
+                v-if="site?.footer?.icp"
+                :href="site.footer.icpUrl || 'https://beian.miit.gov.cn'"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="foot_a2"
+              >
+                {{ site.footer.icp }}
+              </a>
+              <a
+                v-if="site?.footer?.policeText"
+                :href="site.footer.policeUrl || 'https://www.beian.gov.cn'"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="foot_a2"
+              >
+                {{ site.footer.policeText }}
+              </a>
+              <p class="footLan__copy">
+                {{
+                  site?.footer?.copyright ||
+                  `© ${new Date().getFullYear()} ${site?.siteName || ''} 保留所有权利`
+                }}
+              </p>
+            </dd>
+          </dl>
         </div>
       </div>
     </div>
@@ -169,196 +169,289 @@ onMounted(reloadFooterConfig)
 
 <style scoped>
 .site-footer {
-  background: #0f172a;
-  color: #cbd5e1;
-  padding: 64px 0 36px;
-  font-size: 13px;
+  background: #0a0a0a;
+  color: #ffffff;
+  padding: clamp(48px, 4.48vw, 86px) 0 clamp(44px, 5.2vw, 92px);
+  letter-spacing: 1px;
+  border-top: none;
 }
 
-.site-footer__container {
-  max-width: 1240px;
-  margin: 0 auto;
-  padding: 0 32px;
+.g7-footer__container {
+  width: 100%;
+  max-width: 1530px;
+  margin-inline: auto;
+  padding-inline: 15px;
+  box-sizing: border-box;
 }
 
-.site-footer__main {
-  display: grid;
-  grid-template-columns: 340px minmax(0, 1fr);
-  gap: 56px;
-  padding-bottom: 44px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+.g7-footer__main {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: clamp(20px, 2.2vw, 40px);
 }
 
-.footer-brand {
+.foot_logo {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  margin-bottom: 14px;
+  max-width: 160px;
+  text-decoration: none;
 }
 
-.footer-brand__img {
-  height: 30px;
+.foot_logo__img {
+  height: 34px;
   width: auto;
+  max-width: 150px;
+  object-fit: contain;
+  display: block;
+  border-radius: 0;
 }
 
-.footer-brand__text {
+.foot_logo__text {
   font-size: 18px;
   font-weight: 700;
   color: #ffffff;
+  white-space: nowrap;
 }
 
-.footer-desc {
-  font-size: 13px;
-  line-height: 1.7;
-  color: #94a3b8;
-  margin: 0 0 18px;
-}
-
-.footer-hotline {
+.footMenu {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-bottom: 20px;
+  flex: 1;
+  min-width: 0;
+  justify-content: space-evenly;
+  gap: 20px;
 }
 
-.footer-hotline__label {
-  font-size: 12px;
-  color: #94a3b8;
+.footMenu__col,
+.footLx,
+.footGz,
+.footLan {
+  margin: 0;
 }
 
-.footer-hotline__number {
-  font-size: 22px;
-  font-weight: 700;
+.footMenu__col dt,
+.footLx dt,
+.footGz dt,
+.footLan dt {
+  font-size: 16px;
+  line-height: 30px;
+  font-weight: 400;
+  color: #828182;
+  margin: 0 0 clamp(14px, 1.56vw, 24px);
+  white-space: nowrap;
+}
+
+.footMenu__col dd,
+.footLx dd,
+.footGz dd,
+.footLan dd {
+  margin: 0;
+}
+
+.foot_a2 {
+  display: inline-block;
+  font-size: 14px;
+  line-height: 30px;
+  color: #ffffff;
+  margin-bottom: 18px;
+  text-decoration: none;
+  transition: color 0.3s ease;
+}
+
+.foot_a2:hover {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.footMenu__col dd:last-child .foot_a2 {
+  margin-bottom: 0;
+}
+
+.g7-footer__right {
+  display: flex;
+  align-items: flex-start;
+  gap: clamp(24px, 2.6vw, 48px);
+  flex-shrink: 0;
+}
+
+.footLx__row {
+  margin-bottom: 0;
+}
+
+.footLx__mail {
+  display: inline-block;
+  font-size: 16px;
+  line-height: 30px;
   color: #ffffff;
   text-decoration: none;
-  font-variant-numeric: tabular-nums;
+  transition: color 0.3s ease;
 }
 
-.footer-qrs {
+.footLx__mail:hover {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.footLx__desc {
+  font-size: 14px;
+  line-height: 28px;
+  color: #828182;
+  margin: 0 0 22px;
+}
+
+.footLx__addr {
+  font-size: 13px;
+  line-height: 22px;
+  color: #828182;
+  max-width: 240px;
+}
+
+.footGzItms {
   display: flex;
-  gap: 16px;
-  margin-bottom: 20px;
+  gap: 14px;
 }
 
-.footer-qr {
+.footGz__item {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  transition: opacity 0.5s ease-in-out;
 }
 
-.footer-qr__box {
+.footGzItms:hover .footGz__item {
+  opacity: 0.65;
+}
+
+.footGzItms .footGz__item:hover {
+  opacity: 1;
+}
+
+.footGz__box {
   width: 84px;
   height: 84px;
   background: #ffffff;
-  padding: 5px;
-  border-radius: 6px;
+  padding: 4px;
+  border-radius: 0;
+  box-sizing: border-box;
 }
 
-.footer-qr__img {
+.footGz__img {
   width: 100%;
   height: 100%;
   object-fit: contain;
+  display: block;
+  border-radius: 0;
 }
 
-.footer-qr__label {
+.footGz__label {
   font-size: 12px;
-  color: #94a3b8;
+  color: #828182;
+  line-height: 1.4;
+  text-align: center;
 }
 
-.footer-emails {
-  list-style: none;
-  margin: 0 0 12px;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 12.5px;
-}
-
-.footer-emails__addr {
-  color: #e2e8f0;
-  text-decoration: none;
-}
-
-.footer-emails__addr:hover {
-  color: #ffffff;
-  text-decoration: underline;
-}
-
-.footer-emails__desc {
-  color: #94a3b8;
-}
-
-.footer-address {
-  font-size: 12.5px;
-  color: #94a3b8;
-  line-height: 1.6;
-}
-
-.site-footer__columns {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: 28px;
-}
-
-.footer-col__title {
+.footLan__lang {
   font-size: 14px;
-  font-weight: 600;
+  line-height: 30px;
   color: #ffffff;
-  margin: 0 0 14px;
+  margin-bottom: 18px !important;
 }
 
-.footer-col__list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.footLan__legal {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  align-items: flex-start;
 }
 
-.footer-col__link {
-  color: #94a3b8;
-  text-decoration: none;
-  font-size: 13px;
-  transition: color 0.16s ease;
+.footLan__legal .foot_a2 {
+  margin-bottom: 8px;
 }
 
-.footer-col__link:hover {
-  color: #ffffff;
-}
-
-.site-footer__bottom {
-  padding-top: 24px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 16px;
+.footLan__copy {
   font-size: 12px;
-  color: #64748b;
+  line-height: 22px;
+  color: #828182;
+  margin: 4px 0 0;
+  max-width: 220px;
 }
 
-.site-footer__legal {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 18px;
+@media (max-width: 1799px) {
+  .g7-footer__container {
+    max-width: 1170px;
+  }
+
+  .foot_a2 {
+    line-height: 28px;
+    margin-bottom: 12px;
+  }
+
+  .footLx__desc {
+    margin-bottom: 14px;
+  }
 }
 
-.footer-legal-link {
-  color: #94a3b8;
-  text-decoration: none;
+@media (max-width: 1199px) {
+  .g7-footer__container {
+    max-width: 970px;
+  }
+
+  .g7-footer__main {
+    flex-wrap: wrap;
+    gap: 32px 24px;
+  }
+
+  .foot_logo {
+    max-width: 100%;
+  }
+
+  .footMenu {
+    flex: 1 1 640px;
+    justify-content: space-between;
+  }
+
+  .g7-footer__right {
+    width: 100%;
+    justify-content: space-between;
+    padding-top: 28px;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+  }
 }
 
-.footer-legal-link:hover {
-  color: #ffffff;
+@media (max-width: 993px) {
+  .g7-footer__container {
+    max-width: 750px;
+  }
+
+  .footMenu {
+    flex: 1 1 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 24px;
+  }
+
+  .g7-footer__right {
+    flex-wrap: wrap;
+    gap: 28px 36px;
+  }
 }
 
-@media (max-width: 960px) {
-  .site-footer__main {
-    grid-template-columns: 1fr;
-    gap: 36px;
+@media (max-width: 767px) {
+  .site-footer {
+    padding: 40px 0 44px;
+  }
+
+  .footMenu {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 24px 16px;
+  }
+
+  .g7-footer__right {
+    flex-direction: column;
+    gap: 24px;
+  }
+
+  .footLan__copy {
+    max-width: 100%;
   }
 }
 </style>

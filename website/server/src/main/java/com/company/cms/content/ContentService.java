@@ -7,9 +7,12 @@ import com.company.cms.common.FieldErrorItem;
 import com.company.cms.common.HtmlSanitizer;
 import com.company.cms.common.PageQuery;
 import com.company.cms.common.PageResult;
+import com.company.cms.common.UtcTime;
 import com.company.cms.media.MediaRefRepository;
 import com.company.cms.media.MediaService;
+import com.company.cms.revision.RevisionRepository;
 import com.company.cms.site.PublicVersionService;
+import com.company.cms.site.SiteConfigRepository;
 import com.company.cms.system.AuditLogService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,13 +23,16 @@ import tools.jackson.databind.node.ObjectNode;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 内容核心：草稿保存、发布快照、下线、删除保护与引用维护。
@@ -38,9 +44,11 @@ public class ContentService {
     private static final int MAX_TITLE = 120;
     private static final int MAX_SUMMARY = 300;
     private static final int MAX_BODY = 100_000;
+    private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
 
     private final ContentRepository contents;
     private final CategoryRepository categories;
+    private final SiteConfigRepository siteConfigs;
     private final MediaService mediaService;
     private final MediaRefRepository mediaRefs;
     private final ContentRefRepository contentRefs;
@@ -48,14 +56,18 @@ public class ContentService {
     private final ObjectMapper objectMapper;
     private final HtmlSanitizer htmlSanitizer;
     private final PublicVersionService versionService;
+    private final RevisionRepository revisions;
 
     public ContentService(ContentRepository contents, CategoryRepository categories,
+                          SiteConfigRepository siteConfigs,
                           MediaService mediaService, MediaRefRepository mediaRefs,
                           ContentRefRepository contentRefs, AuditLogService audit,
                           ObjectMapper objectMapper, HtmlSanitizer htmlSanitizer,
-                          PublicVersionService versionService) {
+                          PublicVersionService versionService,
+                          RevisionRepository revisions) {
         this.contents = contents;
         this.categories = categories;
+        this.siteConfigs = siteConfigs;
         this.mediaService = mediaService;
         this.mediaRefs = mediaRefs;
         this.contentRefs = contentRefs;
@@ -63,6 +75,7 @@ public class ContentService {
         this.objectMapper = objectMapper;
         this.htmlSanitizer = htmlSanitizer;
         this.versionService = versionService;
+        this.revisions = revisions;
     }
 
     // ---------- 查询 ----------
@@ -78,15 +91,16 @@ public class ContentService {
         List<ContentRow> rows = contents.findPage(filter, query.offset(), query.pageSize());
         long total = contents.count(filter);
 
-        Map<Long, CategoryRow> categoryMap = new HashMap<>();
+        Set<Long> categoryIds = new LinkedHashSet<>();
         for (ContentRow row : rows) {
-            Long pubCid = row.publishedCategoryId();
-            if (pubCid != null && !categoryMap.containsKey(pubCid)) {
-                categories.findById(pubCid).ifPresent(c -> categoryMap.put(pubCid, c));
-            }
+            if (row.publishedCategoryId() != null) categoryIds.add(row.publishedCategoryId());
             Long draftCid = row.draft() == null ? null : longOrNull(row.draft().get("categoryId"));
-            if (draftCid != null && !categoryMap.containsKey(draftCid)) {
-                categories.findById(draftCid).ifPresent(c -> categoryMap.put(draftCid, c));
+            if (draftCid != null) categoryIds.add(draftCid);
+        }
+        Map<Long, CategoryRow> categoryMap = new HashMap<>();
+        if (!categoryIds.isEmpty()) {
+            for (CategoryRow c : categories.findByIds(categoryIds)) {
+                categoryMap.put(c.id(), c);
             }
         }
 
@@ -105,18 +119,83 @@ public class ContentService {
 
     public List<Map<String, Object>> referenceViews(long id) {
         return contentRefs.findIncoming(id).stream().map(ref -> {
-            String sourceTitle = contents.findById(ref.sourceId())
-                    .map(source -> {
-                        String dTitle = text(source.draft(), "title");
-                        return !dTitle.isBlank() ? dTitle : (source.publishedTitle() != null ? source.publishedTitle() : "");
-                    })
-                    .orElse("");
+            String sourceTitle;
+            String sourceKey = "";
+            String adminPath = "";
+            if ("CONFIG".equals(ref.sourceKind())) {
+                var cfgOpt = siteConfigs.findById(ref.sourceId());
+                if (cfgOpt.isPresent()) {
+                    var key = cfgOpt.get().key();
+                    sourceKey = key.name();
+                    switch (key) {
+                        case HOME -> {
+                            sourceTitle = "官网首页";
+                            String fp = ref.fieldPath() == null ? "" : ref.fieldPath();
+                            if (fp.startsWith("cases")) adminPath = "/home?tab=cases";
+                            else if (fp.startsWith("customers")) adminPath = "/home?tab=customers";
+                            else if (fp.startsWith("news")) adminPath = "/home?tab=news";
+                            else if (fp.startsWith("services")) adminPath = "/home?tab=services";
+                            else if (fp.startsWith("features")) adminPath = "/home?tab=features";
+                            else if (fp.startsWith("hero")) adminPath = "/home?tab=hero";
+                            else adminPath = "/home";
+                        }
+                        case NAVIGATION -> {
+                            sourceTitle = "顶栏导航与下拉菜单";
+                            adminPath = "/settings/navigation";
+                        }
+                        case SITE -> {
+                            sourceTitle = "品牌标识、页脚与栏目横幅";
+                            adminPath = "/settings/site";
+                        }
+                        case ABOUT -> {
+                            sourceTitle = "关于我们";
+                            adminPath = "/pages/about";
+                        }
+                        case CONTACT -> {
+                            sourceTitle = "联系我们与在线留资";
+                            adminPath = "/pages/contact";
+                        }
+                        case PRIVACY -> {
+                            sourceTitle = "隐私说明协议";
+                            adminPath = "/pages/privacy";
+                        }
+                        default -> {
+                            sourceTitle = "站点配置：" + key.name();
+                            adminPath = "/settings/site";
+                        }
+                    }
+                } else {
+                    sourceTitle = "站点配置 #" + ref.sourceId();
+                    adminPath = "/settings/site";
+                }
+            } else {
+                var contentOpt = contents.findById(ref.sourceId());
+                if (contentOpt.isPresent()) {
+                    ContentRow source = contentOpt.get();
+                    sourceKey = source.contentType().name();
+                    String dTitle = text(source.draft(), "title");
+                    sourceTitle = !dTitle.isBlank() ? dTitle
+                            : (source.publishedTitle() != null ? source.publishedTitle() : "");
+                    String slug = switch (source.contentType()) {
+                        case PRODUCT -> "products";
+                        case SOLUTION -> "solutions";
+                        case CASE -> "cases";
+                        case NEWS -> "news";
+                        case CUSTOMER -> "customers";
+                    };
+                    adminPath = "/contents/" + slug + "/" + source.id() + "/edit";
+                } else {
+                    sourceTitle = "关联内容 #" + ref.sourceId();
+                }
+            }
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("sourceKind", ref.sourceKind());
             item.put("sourceId", String.valueOf(ref.sourceId()));
+            item.put("sourceKey", sourceKey);
             item.put("sourceTitle", sourceTitle);
             item.put("stage", ref.stage());
             item.put("fieldPath", ref.fieldPath());
+            item.put("adminPath", adminPath);
             return item;
         }).toList();
     }
@@ -161,9 +240,18 @@ public class ContentService {
         JsonNode normalized = validate(row.contentType(), row.draft(), true, id);
         Long categoryId = longOrNull(normalized.get("categoryId"));
         int sortOrder = intOrDefault(normalized.get("sortOrder"), 9999);
-        LocalDateTime displayTime = displayTimeOf(normalized);
+        LocalDateTime displayTime = row.contentType() == ContentType.NEWS ? displayTimeOf(normalized) : null;
 
-        int updated = contents.publish(id, text(normalized, "title"), categoryId, sortOrder,
+        String rawTitle = text(normalized, "title");
+        String projectedTitle = (row.contentType() == ContentType.CUSTOMER && rawTitle.isBlank())
+                ? "客户标识 #" + id
+                : rawTitle;
+        if (row.published() != null && row.publishedVersion() != null) {
+            revisions.recordSnapshot("CONTENT", row.id(), row.contentType().name(), row.publishedVersion(),
+                    row.publishedTitle() != null ? row.publishedTitle() : "", row.published(), null,
+                    row.publishedAt() != null ? row.publishedAt() : UtcTime.now());
+        }
+        int updated = contents.publish(id, normalized, projectedTitle, categoryId, sortOrder,
                 displayTime, expectedLockVersion, expectedDraftVersion, actor.id());
         if (updated == 0) {
             throw new ApiException(ErrorCode.VERSION_CONFLICT, "内容已被他人修改，请刷新后重试");
@@ -172,10 +260,113 @@ public class ContentService {
         replaceDraftRefs("CONTENT", id, normalized);
         mediaRefs.copyStage("CONTENT", id, "DRAFT", "PUBLISHED");
         contentRefs.copyStage("CONTENT", id, "DRAFT", "PUBLISHED");
+        revisions.recordSnapshot("CONTENT", row.id(), row.contentType().name(), row.draftVersion(),
+                projectedTitle, normalized, actor.id(), UtcTime.now());
 
         audit.success(actor.id(), "CONTENT_PUBLISH", "CONTENT", id,
-                "发布 " + row.contentType().name() + "：" + text(normalized, "title"));
+                row.draftVersion(), row.draftVersion(),
+                "发布 " + row.contentType().name() + "：" + projectedTitle);
         versionService.evictAfterCommitOrNow();
+    }
+
+    @Transactional
+    public ContentDetailView discardDraft(long id, int expectedLockVersion, CmsPrincipal actor) {
+        ContentRow row = contents.findById(id).orElseThrow(() -> ApiException.notFound("内容不存在"));
+        if (row.published() == null || row.publishedVersion() == null) {
+            throw ApiException.validation("draft", "当前内容尚未发布，没有可还原的线上版本");
+        }
+        int updated = contents.discardDraft(id, expectedLockVersion, actor.id());
+        if (updated == 0) {
+            throw new ApiException(ErrorCode.VERSION_CONFLICT, "内容已被他人修改，请刷新后重试");
+        }
+        replaceDraftRefs("CONTENT", id, row.published());
+        audit.success(actor.id(), "CONTENT_DISCARD_DRAFT", "CONTENT", id,
+                row.publishedVersion(), row.publishedVersion(),
+                "放弃未发布草稿 " + row.contentType().name() + " #" + id);
+        return detail(id);
+    }
+
+    @Transactional
+    public ContentDetailView resetVersion(long id, int expectedLockVersion, CmsPrincipal actor) {
+        ContentRow row = contents.findById(id).orElseThrow(() -> ApiException.notFound("内容不存在"));
+        int newDraftVersion;
+        Integer newPublishedVersion;
+        if (row.publishedVersion() == null) {
+            newDraftVersion = 1;
+            newPublishedVersion = null;
+        } else if (row.draftVersion() > row.publishedVersion()) {
+            newDraftVersion = 2;
+            newPublishedVersion = 1;
+        } else {
+            newDraftVersion = 1;
+            newPublishedVersion = 1;
+        }
+        int updated = contents.resetVersion(id, newDraftVersion, newPublishedVersion, expectedLockVersion, actor.id());
+        if (updated == 0) {
+            throw new ApiException(ErrorCode.VERSION_CONFLICT, "内容已被他人修改，请刷新后重试");
+        }
+        revisions.deleteByTarget("CONTENT", row.id());
+        if (newPublishedVersion != null && row.published() != null) {
+            String snapTitle = row.publishedTitle() != null ? row.publishedTitle() : "";
+            revisions.recordSnapshot("CONTENT", row.id(), row.contentType().name(), 1,
+                    snapTitle, row.published(), actor.id(), UtcTime.now());
+        }
+        audit.success(actor.id(), "CONTENT_VERSION_RESET", "CONTENT", id,
+                newDraftVersion, newPublishedVersion,
+                "重置内容版本号 " + row.contentType().name() + " #" + id + " -> draft v" + newDraftVersion
+                        + (newPublishedVersion != null ? " / published v1" : ""));
+        if (newPublishedVersion != null) {
+            versionService.evictAfterCommitOrNow();
+        }
+        return detail(id);
+    }
+
+    @Transactional
+    public void restoreFromSnapshot(long id, JsonNode snapshot, int fromVersion,
+                                    boolean alsoPublish, CmsPrincipal actor) {
+        ContentRow row = contents.findById(id).orElseThrow(() -> ApiException.notFound("内容不存在"));
+        JsonNode normalized = validate(row.contentType(), snapshot, alsoPublish, id);
+        int updated = contents.updateDraft(id, normalized, row.lockVersion(), actor.id());
+        if (updated == 0) {
+            throw new ApiException(ErrorCode.VERSION_CONFLICT, "内容已被他人修改，请刷新后重试");
+        }
+        replaceDraftRefs("CONTENT", id, normalized);
+
+        ContentRow afterDraft = contents.findById(id).orElseThrow(() -> ApiException.notFound("内容不存在"));
+        if (alsoPublish) {
+            if (afterDraft.published() != null && afterDraft.publishedVersion() != null) {
+                revisions.recordSnapshot("CONTENT", afterDraft.id(), afterDraft.contentType().name(),
+                        afterDraft.publishedVersion(),
+                        afterDraft.publishedTitle() != null ? afterDraft.publishedTitle() : "",
+                        afterDraft.published(), null,
+                        afterDraft.publishedAt() != null ? afterDraft.publishedAt() : UtcTime.now());
+            }
+            Long categoryId = longOrNull(normalized.get("categoryId"));
+            int sortOrder = intOrDefault(normalized.get("sortOrder"), 9999);
+            LocalDateTime displayTime = afterDraft.contentType() == ContentType.NEWS
+                    ? displayTimeOf(normalized) : null;
+            String rawTitle = text(normalized, "title");
+            String projectedTitle = (afterDraft.contentType() == ContentType.CUSTOMER && rawTitle.isBlank())
+                    ? "客户标识 #" + id
+                    : rawTitle;
+            int pubUpdated = contents.publish(id, normalized, projectedTitle, categoryId, sortOrder,
+                    displayTime, afterDraft.lockVersion(), afterDraft.draftVersion(), actor.id());
+            if (pubUpdated == 0) {
+                throw new ApiException(ErrorCode.VERSION_CONFLICT, "内容已被他人修改，请刷新后重试");
+            }
+            mediaRefs.copyStage("CONTENT", id, "DRAFT", "PUBLISHED");
+            contentRefs.copyStage("CONTENT", id, "DRAFT", "PUBLISHED");
+            revisions.recordSnapshot("CONTENT", afterDraft.id(), afterDraft.contentType().name(),
+                    afterDraft.draftVersion(), projectedTitle, normalized, actor.id(), UtcTime.now());
+            audit.success(actor.id(), "CONTENT_RESTORE", "CONTENT", id,
+                    afterDraft.draftVersion(), afterDraft.draftVersion(),
+                    "从历史版本 v" + fromVersion + " 复原并发布 " + afterDraft.contentType().name() + "：" + projectedTitle);
+            versionService.evictAfterCommitOrNow();
+        } else {
+            audit.success(actor.id(), "CONTENT_RESTORE", "CONTENT", id,
+                    afterDraft.draftVersion(), afterDraft.publishedVersion(),
+                    "从历史版本 v" + fromVersion + " 复原草稿 " + afterDraft.contentType().name() + " #" + id);
+        }
     }
 
     @Transactional
@@ -207,6 +398,49 @@ public class ContentService {
         contentRefs.deleteBySource("CONTENT", id);
         audit.success(actor.id(), "CONTENT_DELETE", "CONTENT", id,
                 "删除 " + row.contentType().name() + "：" + text(row.draft(), "title"));
+    }
+
+    @Transactional
+    public Map<String, Object> reorder(String contentTypeRaw, Long id, Integer targetPosition,
+                                       List<Long> orderedIds, CmsPrincipal actor) {
+        ContentType type = ContentType.parse(contentTypeRaw);
+        List<Long> allIds = new ArrayList<>(contents.findOrderedIdsByType(type));
+        if (allIds.isEmpty()) {
+            return Map.of("total", 0);
+        }
+        if (id != null && targetPosition != null) {
+            if (!allIds.remove(id)) {
+                throw ApiException.notFound("目标内容不存在");
+            }
+            int clamped = Math.max(1, Math.min(allIds.size() + 1, targetPosition));
+            allIds.add(clamped - 1, id);
+        } else if (orderedIds != null && !orderedIds.isEmpty()) {
+            Set<Long> subsetSet = new LinkedHashSet<>(orderedIds);
+            List<Long> cleanOrdered = new ArrayList<>();
+            for (Long oid : subsetSet) {
+                if (allIds.contains(oid)) {
+                    cleanOrdered.add(oid);
+                }
+            }
+            if (!cleanOrdered.isEmpty()) {
+                List<Integer> slots = new ArrayList<>();
+                for (int i = 0; i < allIds.size(); i++) {
+                    if (subsetSet.contains(allIds.get(i))) {
+                        slots.add(i);
+                    }
+                }
+                for (int i = 0; i < Math.min(slots.size(), cleanOrdered.size()); i++) {
+                    allIds.set(slots.get(i), cleanOrdered.get(i));
+                }
+            }
+        }
+        for (int i = 0; i < allIds.size(); i++) {
+            contents.updateSortOrder(allIds.get(i), i + 1);
+        }
+        audit.success(actor.id(), "CONTENT_REORDER", "CONTENT", id,
+                "调整 " + type.name() + " 排序，共 " + allIds.size() + " 条");
+        versionService.evictAfterCommitOrNow();
+        return Map.of("total", allIds.size());
     }
 
     // ---------- 校验与引用 ----------
@@ -249,7 +483,16 @@ public class ContentService {
         if (bodyHtml.length() > MAX_BODY) {
             errors.add(new FieldErrorItem("bodyHtml", "正文不能超过 " + MAX_BODY + " 字符"));
         }
-        if (forPublish && bodyHtml.isBlank()) {
+        if (!bodyHtml.isBlank()) {
+            ObjectNode bodyCheck = objectMapper.createObjectNode();
+            bodyCheck.put("bodyHtml", bodyHtml);
+            for (JsonRefs.MediaRef ref : JsonRefs.mediaRefs(bodyCheck)) {
+                if (!mediaExists(ref.mediaId())) {
+                    errors.add(new FieldErrorItem("bodyHtml", "正文中引用的素材 #" + ref.mediaId() + " 不存在或已删除"));
+                }
+            }
+        }
+        if (forPublish && type != ContentType.PRODUCT && bodyHtml.isBlank()) {
             errors.add(new FieldErrorItem("bodyHtml", "发布前必须填写正文"));
         }
         if (!bodyHtml.isEmpty()) {
@@ -343,7 +586,15 @@ public class ContentService {
                     errors.add(new FieldErrorItem("customerName", "发布前必须填写客户名称"));
                 }
                 normalized.put("customerName", customerName);
+                Long logoId = mediaId(draft.get("logoMediaId"), "logoMediaId", "客户标识", errors);
+                if (logoId != null) {
+                    normalized.put("logoMediaId", logoId);
+                }
                 normalized.put("industry", limit(text(draft, "industry"), 60, "industry", "所属行业", errors));
+                String caseDisplayTime = displayTime(draft, false, errors);
+                if (!caseDisplayTime.isEmpty()) {
+                    normalized.put("displayTime", caseDisplayTime);
+                }
                 normalized.set("outcomes", metricItems(draft.get("outcomes"), "outcomes", 4, errors));
                 String quoteText = limit(text(draft, "quoteText"), 300, "quoteText", "引用语", errors);
                 String quoteAuthor = limit(text(draft, "quoteAuthor"), 60, "quoteAuthor", "引用人", errors);
@@ -390,10 +641,7 @@ public class ContentService {
 
     private JsonNode validateCustomer(JsonNode draft, boolean forPublish, List<FieldErrorItem> errors) {
         ObjectNode normalized = objectMapper.createObjectNode();
-        String title = limit(text(draft, "title"), 60, "title", "客户名称", errors);
-        if (title.isEmpty() && forPublish) {
-            errors.add(new FieldErrorItem("title", "发布前必须填写客户名称"));
-        }
+        String title = limit(text(draft, "title").trim(), 60, "title", "客户名称", errors);
         normalized.put("title", title);
 
         Long logoId = mediaId(draft.get("logoMediaId"), "logoMediaId", "客户 Logo", errors);
@@ -403,8 +651,8 @@ public class ContentService {
         if (logoId != null) {
             normalized.put("logoMediaId", logoId);
         }
-        String logoAlt = limit(text(draft, "logoAlt"), 120, "logoAlt", "Logo 替代文字", errors);
-        normalized.put("logoAlt", logoAlt.isEmpty() ? title : logoAlt);
+        String logoAlt = limit(text(draft, "logoAlt").trim(), 120, "logoAlt", "Logo 替代文字", errors);
+        normalized.put("logoAlt", logoAlt.isEmpty() ? (title.isEmpty() ? "客户标识" : title) : logoAlt);
 
         String website = externalUrl(draft.get("websiteUrl"), "websiteUrl", "客户网址", errors);
         if (!website.isEmpty()) {
@@ -614,7 +862,7 @@ public class ContentService {
         }
         try {
             LocalDate date = LocalDate.parse(raw.substring(0, Math.min(10, raw.length())));
-            if (date.isAfter(LocalDate.now())) {
+            if (date.isAfter(LocalDate.now(BUSINESS_ZONE))) {
                 errors.add(new FieldErrorItem("displayTime", "展示日期不能晚于今天，首版不支持定时发布"));
                 return "";
             }
@@ -788,6 +1036,9 @@ public class ContentService {
         String draftTitle = text(row.draft(), "title");
         String pubTitle = row.publishedTitle();
         String primaryTitle = !draftTitle.isBlank() ? draftTitle : (pubTitle != null ? pubTitle : "");
+        if (row.contentType() == ContentType.CUSTOMER && primaryTitle.isBlank()) {
+            primaryTitle = "客户标识 #" + row.id();
+        }
 
         Long draftCatId = row.draft() == null ? null : longOrNull(row.draft().get("categoryId"));
         Long pubCatId = row.publishedCategoryId();

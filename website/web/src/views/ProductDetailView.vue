@@ -7,6 +7,7 @@ import { ApiError } from '@/api/http'
 import { getProduct } from '@/api/public'
 import { openConsult } from '@/composables/consult'
 import { usePageMeta } from '@/composables/usePageMeta'
+import { useRealtimeSync } from '@/composables/useRealtimeSync'
 import { vReveal } from '@/directives/reveal'
 import type {
   OutcomeMetric,
@@ -79,12 +80,16 @@ function triggerConsult() {
 
 async function load() {
   if (!id.value) return
-  loading.value = true
+  const initial = !data.value
+  if (initial) loading.value = true
   notFound.value = false
   error.value = ''
-  activeRoleIdx.value = 0
+  if (initial) activeRoleIdx.value = 0
   try {
     data.value = await getProduct(id.value)
+    if (activeRoleIdx.value >= roleTabs.value.length) {
+      activeRoleIdx.value = 0
+    }
   } catch (err) {
     data.value = null
     if (err instanceof ApiError && (err.status === 404 || err.status === 400)) {
@@ -98,6 +103,10 @@ async function load() {
 }
 
 watch(id, load)
+useRealtimeSync(['contentVersion', 'siteConfigVersion'], () => {
+  void load()
+})
+
 onMounted(load)
 </script>
 
@@ -150,7 +159,10 @@ onMounted(load)
               loop
               playsinline
             ></video>
-            <img v-else :src="heroMedia.url" :alt="heroMedia.alt || data.title" class="pdetail-hero__img" />
+            <img v-else :src="heroMedia.url" :alt="heroMedia.alt || data.title" class="pdetail-hero__img" fetchpriority="high" />
+          </div>
+          <div v-else class="pdetail-hero__visual pdetail-hero__visual--empty">
+            <span>暂无首屏或封面图片</span>
           </div>
         </div>
       </section>
@@ -336,15 +348,15 @@ onMounted(load)
 .pdetail-hero {
   background: linear-gradient(135deg, #0f172a 0%, #1e293b 65%, #1d4ed8 100%);
   color: #ffffff;
-  padding: 112px 0 72px;
+  padding: clamp(92px, 8dvw, 136px) 0 clamp(48px, 5dvw, 80px);
 }
 
 .pdetail-hero__grid {
-  max-width: 1160px;
+  max-width: var(--container-max);
   margin: 0 auto;
   display: grid;
   grid-template-columns: 1.15fr 0.85fr;
-  gap: 48px;
+  gap: clamp(24px, 3.2dvw, 52px);
   align-items: center;
 }
 
@@ -419,7 +431,7 @@ onMounted(load)
 }
 
 .pdetail-hw-grid {
-  max-width: 1120px;
+  max-width: var(--container-max);
   margin: 0 auto;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -475,7 +487,7 @@ onMounted(load)
 }
 
 .pdetail-metrics-grid {
-  max-width: 1080px;
+  max-width: var(--container-max);
   margin: 0 auto;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -637,10 +649,22 @@ onMounted(load)
   margin: 0;
 }
 
-@media (max-width: 960px) {
+@media (max-width: 993px) {
   .pdetail-hero__grid,
   .pdetail-hw-grid {
     grid-template-columns: 1fr;
   }
+}
+
+.pdetail-hero__visual--empty {
+  min-height: 260px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 12px;
+  color: #64748b;
+  font-size: 14px;
 }
 </style>

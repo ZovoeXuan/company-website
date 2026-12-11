@@ -19,15 +19,28 @@ import java.util.Set;
 @Component
 public class LinkResolver {
 
-    private static final Map<String, String> PAGES = Map.of(
-            "HOME", "/",
-            "PRODUCTS", "/products",
-            "SOLUTIONS", "/solutions",
-            "CASES", "/cases",
-            "NEWS", "/news",
-            "ABOUT", "/about",
-            "CONTACT", "/contact",
-            "PRIVACY", "/privacy"
+    private static final Map<String, String> PAGES = Map.ofEntries(
+            Map.entry("HOME", "/"),
+            Map.entry("PRODUCTS", "/products"),
+            Map.entry("SOLUTIONS", "/solutions"),
+            Map.entry("CASES", "/cases"),
+            Map.entry("NEWS", "/news"),
+            Map.entry("ABOUT", "/about"),
+            Map.entry("ABOUT_INTRO", "/about#about-intro"),
+            Map.entry("ABOUT_MILESTONES", "/about#about-milestones"),
+            Map.entry("ABOUT_HONORS", "/about#about-honors"),
+            Map.entry("ABOUT_CONTACT", "/about#about-contact"),
+            Map.entry("CONTACT", "/contact"),
+            Map.entry("PRIVACY", "/privacy"),
+            Map.entry("SERVICE_SUPPLY_CHAIN", "/services/supply-chain"),
+            Map.entry("SERVICE_TOP_DESIGN", "/services/top-design"),
+            Map.entry("SERVICE_PAPERLESS", "/services/paperless"),
+            Map.entry("SERVICE_VISUAL", "/services/visual"),
+            Map.entry("SERVICE_IOT_SENSING", "/services/iot-sensing"),
+            Map.entry("SERVICE_IN_TRANSIT", "/services/in-transit-tracking"),
+            Map.entry("SERVICE_DIGITIZATION", "/services/digitization"),
+            Map.entry("SERVICE_ENERGY", "/services/energy-monitoring"),
+            Map.entry("SERVICE_DATA_DECISION", "/services/data-decision")
     );
 
     public static final Set<String> ANCHORS =

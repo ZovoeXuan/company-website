@@ -8,7 +8,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDateTime;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -52,6 +54,22 @@ public class SiteConfigRepository {
         return rows.stream().findFirst();
     }
 
+    public Optional<SiteConfigRow> findById(long id) {
+        List<SiteConfigRow> rows = jdbc.query(
+                "SELECT * FROM cms_config WHERE id = ? AND deleted = 0", mapper, id);
+        return rows.stream().findFirst();
+    }
+
+    public Map<SiteConfigKey, SiteConfigRow> findAllMap() {
+        List<SiteConfigRow> rows = jdbc.query(
+                "SELECT * FROM cms_config WHERE deleted = 0", mapper);
+        Map<SiteConfigKey, SiteConfigRow> map = new EnumMap<>(SiteConfigKey.class);
+        for (SiteConfigRow row : rows) {
+            map.put(row.key(), row);
+        }
+        return map;
+    }
+
     public int updateDraft(SiteConfigKey key, JsonNode draft, int expectedLockVersion, Long actorId) {
         return jdbc.update("""
                         UPDATE cms_config
@@ -63,11 +81,12 @@ public class SiteConfigRepository {
                 key.name(), expectedLockVersion);
     }
 
-    public int publish(SiteConfigKey key, int expectedLockVersion, int expectedDraftVersion, Long actorId) {
+    public int publish(SiteConfigKey key, JsonNode normalizedPublished,
+                       int expectedLockVersion, int expectedDraftVersion, Long actorId) {
         LocalDateTime now = UtcTime.now();
         return jdbc.update("""
                         UPDATE cms_config
-                           SET published_json = draft_json,
+                           SET published_json = ?,
                                publication_status = 'PUBLISHED',
                                published_version = draft_version,
                                published_at = ?,
@@ -76,6 +95,37 @@ public class SiteConfigRepository {
                                updated_at = ?
                          WHERE config_key = ? AND lock_version = ? AND draft_version = ? AND deleted = 0
                         """,
-                now, actorId, now, key.name(), expectedLockVersion, expectedDraftVersion);
+                objectMapper.writeValueAsString(normalizedPublished), now, actorId, now,
+                key.name(), expectedLockVersion, expectedDraftVersion);
+    }
+
+    public int discardDraft(SiteConfigKey key, int expectedLockVersion, Long actorId) {
+        return jdbc.update("""
+                        UPDATE cms_config
+                           SET draft_json = published_json,
+                               draft_version = published_version,
+                               lock_version = lock_version + 1,
+                               updated_at = ?,
+                               updated_by = ?
+                         WHERE config_key = ? AND lock_version = ?
+                           AND published_json IS NOT NULL AND published_version IS NOT NULL
+                           AND deleted = 0
+                        """,
+                UtcTime.now(), actorId, key.name(), expectedLockVersion);
+    }
+
+    public int resetVersion(SiteConfigKey key, int newDraftVersion, Integer newPublishedVersion,
+                            int expectedLockVersion, Long actorId) {
+        return jdbc.update("""
+                        UPDATE cms_config
+                           SET draft_version = ?,
+                               published_version = ?,
+                               lock_version = lock_version + 1,
+                               updated_at = ?,
+                               updated_by = ?
+                         WHERE config_key = ? AND lock_version = ? AND deleted = 0
+                        """,
+                newDraftVersion, newPublishedVersion, UtcTime.now(), actorId,
+                key.name(), expectedLockVersion);
     }
 }

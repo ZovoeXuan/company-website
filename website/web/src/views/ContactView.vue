@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import PageHeader from '@/components/PageHeader.vue'
 import ConsultForm from '@/components/ConsultForm.vue'
 import { getAbout, getContactPage, getSite } from '@/api/public'
+import { isVideoMediaUrl } from '@/composables/livePreviewBridge'
 import { usePageMeta } from '@/composables/usePageMeta'
 import { useRealtimeSync } from '@/composables/useRealtimeSync'
 import { isPlaceholderContact, resolvePublicContactEmails } from '@/utils/siteDisplay'
@@ -48,6 +49,55 @@ const branches = computed<BranchOffice[]>(() => {
 const currentBranch = computed(() => {
   return branches.value.find((b) => b.id === activeCity.value) || branches.value[0] || null
 })
+
+const branchItemRefs = ref<Array<HTMLElement | null>>([])
+
+function setBranchItemRef(el: unknown, idx: number) {
+  branchItemRefs.value[idx] = el instanceof HTMLElement ? el : null
+}
+
+function selectBranchFromMap(id: string, idx: number) {
+  activeCity.value = id
+  const target = branchItemRefs.value[idx]
+  if (target) {
+    target.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }
+}
+
+const KNOWN_CITIES = [
+  '珠海',
+  '广州',
+  '深圳',
+  '香港',
+  '北京',
+  '上海',
+  '成都',
+  '西安',
+  '杭州',
+  '南京',
+  '武汉',
+  '重庆',
+  '天津',
+  '苏州',
+  '厦门',
+  '大湾区',
+]
+
+function shortCityLabel(city: string): string {
+  const matched = KNOWN_CITIES.find((c) => city.includes(c))
+  if (matched) return matched
+  return city.replace(/(总部|研发中心|项目交付中心|交付中心|运营中心|服务中心|分公司|办事处).*/g, '').slice(0, 3) || city.slice(0, 2)
+}
+
+function isLeftLabel(city: string): boolean {
+  return ['深圳', '珠海', '西安', '成都'].some((k) => city.includes(k))
+}
+
+function popupAlignClass(mapX: number): string {
+  if (mapX > 72) return 'is-shift-left'
+  if (mapX < 25) return 'is-shift-right'
+  return ''
+}
 
 const servicePhone = computed(() => {
   const candidate = page.value?.phone || site.value?.contact?.phone
@@ -95,72 +145,94 @@ onMounted(loadContact)
       :crumbs="[{ label: '首页', path: '/' }, { label: '联系我们' }]"
     />
 
-    <!-- 全国分支网点交互视窗：单源读取 ABOUT.offices，未配置或关闭时不显示 -->
-    <section v-if="branches.length > 0 && currentBranch" class="section section--surface branch-section">
-      <div class="container">
-        <div class="section-head">
+    <!-- 全国分支网点交互视窗（G7 风格）：单源读取 ABOUT.offices，未配置或关闭时不显示 -->
+    <section v-if="branches.length > 0 && currentBranch" class="branch-section">
+      <div class="branch-section__inner">
+        <div class="branch-section__head">
           <p class="kicker">NATIONAL NETWORK</p>
-          <h2 class="section-title">全国服务分支网络</h2>
-          <p class="section-sub">本地化技术支持与专属客户服务团队</p>
+          <h2 class="branch-section__title">全国服务分支网络</h2>
+          <p class="branch-section__sub">本地化技术支持与专属客户服务团队</p>
         </div>
 
-        <div class="branch-layout">
-          <!-- 左侧：分支机构卡片滚动列表 -->
-          <div class="branch-list">
-            <article
-              v-for="b in branches"
+        <div class="g7-contact-wrap">
+          <!-- 左侧：分支机构滚动列表 -->
+          <div class="g7-office-list" role="tablist" aria-label="全国服务分支网络">
+            <button
+              v-for="(b, bIdx) in branches"
               :key="b.id"
-              class="branch-card"
+              :ref="(el) => setBranchItemRef(el, bIdx)"
+              type="button"
+              role="tab"
+              :aria-selected="currentBranch.id === b.id"
+              class="g7-office-item"
               :class="{ 'is-active': currentBranch.id === b.id }"
-              tabindex="0"
-              role="button"
-              :aria-pressed="currentBranch.id === b.id"
+              @mouseenter="activeCity = b.id"
               @click="activeCity = b.id"
-              @keydown.enter="activeCity = b.id"
             >
-              <div class="branch-card__head">
-                <h3 class="branch-card__city">{{ b.city }}</h3>
-                <span class="branch-card__tag">{{ b.name }}</span>
-              </div>
-              <p v-if="b.phone" class="branch-card__phone">
-                <span class="branch-card__label">电话：</span>
+              <strong>{{ b.city }}</strong>
+              <p v-if="b.phone">
+                <span>电话：</span>
                 <a :href="`tel:${b.phone.replace(/[\s-]/g, '')}`" @click.stop>{{ b.phone }}</a>
               </p>
-              <p v-if="b.address" class="branch-card__address">
-                <span class="branch-card__label">地址：</span>
-                {{ b.address }}
-              </p>
-            </article>
+              <p v-if="b.address"><span>地址：</span>{{ b.address }}</p>
+            </button>
           </div>
 
-          <!-- 右侧：办公空间实景与中国地图网点可视化 -->
-          <div class="branch-preview" v-reveal="100">
-            <div v-if="currentBranch.photo" class="branch-preview__visual">
-              <img :src="currentBranch.photo" :alt="currentBranch.name" class="branch-preview__img" />
-              <div class="branch-preview__caption">
-                <p class="branch-preview__city-title">{{ currentBranch.name }}</p>
-                <p v-if="currentBranch.address" class="branch-preview__city-addr">{{ currentBranch.address }}</p>
-              </div>
-            </div>
+          <!-- 右侧：G7 点阵世界地图 + 城市打点 + 悬停实景弹窗 -->
+          <div class="g7-map-panel">
+            <div class="g7-map-canvas">
+              <img
+                :src="'/images/g7-world-dots.png'"
+                alt=""
+                aria-hidden="true"
+                class="g7-map-bg"
+              />
 
-            <!-- 互动地图打点视窗 -->
-            <div class="branch-map">
-              <div class="branch-map__inner">
-                <div
-                  v-for="b in branches"
-                  :key="b.id"
-                  class="map-pin"
-                  :class="{ 'is-active': currentBranch.id === b.id }"
-                  :style="{
-                    left: `${b.mapX}%`,
-                    top: `${b.mapY}%`
-                  }"
-                  @click="activeCity = b.id"
+              <button
+                v-for="(b, bIdx) in branches"
+                :key="`pin-${b.id}`"
+                type="button"
+                class="g7-map-pin"
+                :class="{ 'is-active': currentBranch.id === b.id }"
+                :style="{
+                  left: `${b.mapX}%`,
+                  top: `${b.mapY}%`,
+                }"
+                :aria-label="`${b.city} 位置`"
+                @mouseenter="selectBranchFromMap(b.id, bIdx)"
+                @click="selectBranchFromMap(b.id, bIdx)"
+              >
+                <i class="g7-map-pin__dot" aria-hidden="true"></i>
+                <span
+                  class="g7-map-pin__label"
+                  :class="{ 'is-left': isLeftLabel(b.city) }"
                 >
-                  <span class="map-pin__dot"></span>
-                  <span class="map-pin__label">{{ b.city }}</span>
+                  {{ shortCityLabel(b.city) }}
+                </span>
+
+                <div
+                  class="g7-map-popup"
+                  :class="popupAlignClass(b.mapX)"
+                  aria-hidden="true"
+                >
+                  <video
+                    v-if="b.photo && isVideoMediaUrl(b.photo)"
+                    :src="b.photo"
+                    class="g7-map-popup__media"
+                    autoplay
+                    muted
+                    loop
+                    playsinline
+                  ></video>
+                  <img
+                    v-else-if="b.photo"
+                    :src="b.photo"
+                    :alt="b.name"
+                    class="g7-map-popup__media"
+                  />
+                  <div v-else class="g7-map-popup__empty">{{ b.name }}</div>
                 </div>
-              </div>
+              </button>
             </div>
           </div>
         </div>
@@ -238,203 +310,311 @@ onMounted(loadContact)
 
 <style scoped>
 .branch-section {
-  padding-bottom: 72px;
+  background: #eff2f7;
+  padding: 80px 20px 88px;
 }
 
-.branch-layout {
-  display: grid;
-  grid-template-columns: 1.1fr 1fr;
-  gap: 40px;
-  align-items: start;
+.branch-section__inner {
+  max-width: 1180px;
+  margin: 0 auto;
 }
 
-@media (max-width: 992px) {
-  .branch-layout {
-    grid-template-columns: 1fr;
-  }
+.branch-section__head {
+  text-align: center;
 }
 
-.branch-list {
+.branch-section__title {
+  font-size: clamp(28px, 2.2vw, 36px);
+  font-weight: 700;
+  color: #111827;
+  margin: 6px 0 10px;
+  line-height: 1.3;
+}
+
+.branch-section__sub {
+  margin: 0;
+  font-size: 15px;
+  color: #64748b;
+}
+
+.g7-contact-wrap {
+  margin-top: 48px;
   display: flex;
-  flex-direction: column;
-  gap: 14px;
-  max-height: 520px;
+  align-items: flex-start;
+  gap: 36px;
+  position: relative;
+}
+
+.g7-office-list {
+  width: 510px;
+  flex-shrink: 0;
+  max-height: 490px;
   overflow-y: auto;
-  padding-right: 8px;
+  padding-right: 18px;
+  box-sizing: border-box;
 }
 
-.branch-card {
-  padding: 20px 24px;
-  background: #ffffff;
-  border: 1px solid var(--c-border);
-  border-radius: 12px;
+.g7-office-list::-webkit-scrollbar {
+  width: 4px;
+}
+
+.g7-office-list::-webkit-scrollbar-track {
+  background: #d8e0eb;
+  border-radius: 2px;
+}
+
+.g7-office-list::-webkit-scrollbar-thumb {
+  background: #64748b;
+  border-radius: 2px;
+}
+
+.g7-office-item {
+  padding: 22px 32px;
   cursor: pointer;
-  outline: none;
-  transition: all 0.25s var(--ease-out);
+  background: transparent;
+  border-radius: 6px;
+  transition: background-color 0.3s ease, box-shadow 0.3s ease;
+  text-align: left;
+  width: 100%;
+  border: none;
+  display: block;
+  font-family: inherit;
+  box-sizing: border-box;
 }
 
-.branch-card:hover {
-  border-color: var(--c-border-strong);
-  transform: translateX(4px);
+.g7-office-item + .g7-office-item {
+  margin-top: 6px;
 }
 
-.branch-card.is-active {
-  border-color: var(--c-brand, #5b4be8);
-  box-shadow: 0 10px 28px rgba(91, 75, 232, 0.12);
+.g7-office-item.is-active {
   background: #ffffff;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.05);
 }
 
-.branch-card__head {
+.g7-office-item strong {
+  font-size: 20px;
+  font-weight: 700;
+  color: #222222;
+  line-height: 1.5;
+  letter-spacing: 1px;
+  display: block;
+  margin-bottom: 8px;
+}
+
+.g7-office-item p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.85;
+  color: #333333;
+}
+
+.g7-office-item p span {
+  color: #969696;
+}
+
+.g7-office-item p a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.g7-office-item p a:hover {
+  color: var(--c-brand, #2563eb);
+}
+
+.g7-map-panel {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  min-height: 490px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: 10px;
+  justify-content: center;
 }
 
-.branch-card__city {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--c-text);
-}
-
-.branch-card.is-active .branch-card__city {
-  color: var(--c-brand, #5b4be8);
-}
-
-.branch-card__tag {
-  font-size: 12px;
-  padding: 2px 8px;
-  border-radius: 4px;
-  background: var(--c-surface);
-  color: var(--c-text-muted);
-}
-
-.branch-card.is-active .branch-card__tag {
-  background: rgba(91, 75, 232, 0.1);
-  color: var(--c-brand, #5b4be8);
-}
-
-.branch-card__phone,
-.branch-card__address {
-  margin: 6px 0 0;
-  font-size: 13.5px;
-  color: var(--c-text-muted);
-  line-height: 1.5;
-}
-
-.branch-card__label {
-  color: var(--c-text-subtle);
-}
-
-.branch-card__phone a {
-  color: var(--c-text);
-  font-weight: 600;
-}
-
-.branch-card__phone a:hover {
-  color: var(--c-brand);
-}
-
-.branch-preview {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  position: sticky;
-  top: 100px;
-}
-
-.branch-preview__visual {
+.g7-map-canvas {
   position: relative;
-  border-radius: 14px;
-  overflow: hidden;
-  aspect-ratio: 16 / 9;
-  background: #111;
-  box-shadow: 0 14px 36px rgba(10, 12, 20, 0.1);
+  width: 100%;
+  max-width: 680px;
+  aspect-ratio: 854 / 609;
 }
 
-.branch-preview__img {
+.g7-map-bg {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  user-select: none;
+  pointer-events: none;
+}
+
+.g7-map-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  background: transparent;
+  border: none;
+  padding: 4px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 5;
+  font-family: inherit;
+}
+
+.g7-map-pin.is-active {
+  z-index: 20;
+}
+
+.g7-map-pin__dot {
+  display: block;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 4px solid #cbd5e1;
+  box-sizing: border-box;
+  transition: border-color 0.25s ease, transform 0.25s ease;
+}
+
+.g7-map-pin.is-active .g7-map-pin__dot {
+  border-color: #111827;
+  transform: scale(1.12);
+}
+
+.g7-map-pin__label {
+  position: absolute;
+  left: calc(100% + 2px);
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 14px;
+  font-weight: 500;
+  color: #111827;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.g7-map-pin__label.is-left {
+  left: auto;
+  right: calc(100% + 2px);
+}
+
+.g7-map-popup {
+  position: absolute;
+  bottom: calc(100% + 14px);
+  left: 50%;
+  width: 300px;
+  height: 170px;
+  border: 3px solid #111827;
+  background: #111827;
+  border-radius: 0;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.22);
+  transform: translateX(-50%) scale(0.85);
+  transform-origin: bottom center;
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.35s ease, opacity 0.35s ease;
+  z-index: 25;
+  box-sizing: border-box;
+}
+
+.g7-map-popup::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-top: 10px solid #111827;
+  border-left: 8px solid transparent;
+  border-right: 8px solid transparent;
+}
+
+.g7-map-popup.is-shift-left {
+  transform: translateX(-78%) scale(0.85);
+  transform-origin: bottom 78%;
+}
+
+.g7-map-popup.is-shift-left::after {
+  left: 78%;
+}
+
+.g7-map-popup.is-shift-right {
+  transform: translateX(-22%) scale(0.85);
+  transform-origin: bottom 22%;
+}
+
+.g7-map-popup.is-shift-right::after {
+  left: 22%;
+}
+
+.g7-map-pin.is-active .g7-map-popup {
+  opacity: 1;
+  transform: translateX(-50%) scale(1);
+  pointer-events: auto;
+}
+
+.g7-map-pin.is-active .g7-map-popup.is-shift-left {
+  transform: translateX(-78%) scale(1);
+}
+
+.g7-map-pin.is-active .g7-map-popup.is-shift-right {
+  transform: translateX(-22%) scale(1);
+}
+
+.g7-map-popup__media {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  display: block;
+  border-radius: 0;
 }
 
-.branch-preview__caption {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  padding: 20px 24px;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.85), transparent);
-  color: #fff;
-}
-
-.branch-preview__city-title {
-  font-size: 17px;
-  font-weight: 700;
-  margin: 0 0 4px;
-}
-
-.branch-preview__city-addr {
-  font-size: 12px;
-  opacity: 0.85;
-  margin: 0;
-}
-
-.branch-map {
-  background: #ffffff;
-  border: 1px solid var(--c-border);
-  border-radius: 14px;
-  height: 180px;
-  position: relative;
-  overflow: hidden;
-}
-
-.branch-map__inner {
-  position: relative;
+.g7-map-popup__empty {
   width: 100%;
   height: 100%;
-  background: radial-gradient(circle at 50% 50%, rgba(91, 75, 232, 0.05), transparent 70%);
-}
-
-.map-pin {
-  position: absolute;
-  transform: translate(-50%, -50%);
   display: flex;
   align-items: center;
-  gap: 5px;
-  cursor: pointer;
-  transition: transform 0.2s ease;
+  justify-content: center;
+  color: #e2e8f0;
+  font-size: 14px;
 }
 
-.map-pin:hover {
-  transform: translate(-50%, -50%) scale(1.15);
+@media (max-width: 960px) {
+  .g7-contact-wrap {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 28px;
+  }
+
+  .g7-office-list {
+    width: 100%;
+    max-height: 360px;
+    padding-right: 10px;
+  }
+
+  .g7-map-panel {
+    min-height: 360px;
+  }
 }
 
-.map-pin__dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--c-text-muted);
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.8);
-  transition: all 0.2s ease;
-}
+@media (max-width: 767px) {
+  .branch-section {
+    padding: 64px 16px 72px;
+  }
 
-.map-pin.is-active .map-pin__dot {
-  width: 12px;
-  height: 12px;
-  background: var(--c-brand, #5b4be8);
-  box-shadow: 0 0 0 4px rgba(91, 75, 232, 0.25);
-}
+  .g7-office-item {
+    padding: 16px 20px;
+  }
 
-.map-pin__label {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--c-text-muted);
-}
+  .g7-office-item strong {
+    font-size: 18px;
+  }
 
-.map-pin.is-active .map-pin__label {
-  color: var(--c-brand, #5b4be8);
+  .g7-map-popup {
+    width: 220px;
+    height: 126px;
+  }
 }
 
 /* 直连与表单 */
@@ -445,7 +625,7 @@ onMounted(loadContact)
   align-items: start;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 993px) {
   .layout {
     grid-template-columns: 1fr;
     gap: 48px;

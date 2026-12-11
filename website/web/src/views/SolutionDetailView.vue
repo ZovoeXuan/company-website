@@ -7,6 +7,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import { getSolution } from '@/api/public'
 import { openConsult } from '@/composables/consult'
 import { usePageMeta } from '@/composables/usePageMeta'
+import { useRealtimeSync } from '@/composables/useRealtimeSync'
 import { ApiError } from '@/api/http'
 import type { MediaRef, SolutionDetail } from '@/data/types'
 
@@ -28,7 +29,7 @@ function isVideo(media: MediaRef | null): boolean {
 }
 
 async function load() {
-  loading.value = true
+  if (!data.value) loading.value = true
   failed.value = false
   try {
     data.value = await getSolution(String(route.params.id))
@@ -41,6 +42,10 @@ async function load() {
 }
 
 watch(() => route.params.id, load)
+useRealtimeSync(['contentVersion', 'siteConfigVersion'], () => {
+  void load()
+})
+
 onMounted(load)
 </script>
 
@@ -93,8 +98,9 @@ onMounted(load)
             playsinline
             preload="metadata"
           ></video>
-          <img v-else :src="heroMedia.url" :alt="heroMedia.alt || data.title" loading="lazy" />
+          <img v-else :src="heroMedia.url" :alt="heroMedia.alt || data.title" fetchpriority="high" />
         </div>
+        <div v-else class="solution__hero media-frame detail-media-empty">暂无图片</div>
 
         <div class="solution__layout">
           <article class="solution__main">
@@ -143,11 +149,10 @@ onMounted(load)
               <h2 id="related-products" class="block-title">相关产品</h2>
               <ul class="related__list">
                 <li v-for="item in data.relatedProducts ?? []" :key="item.id">
-                  <RouterLink :to="`/products/${item.id}`" class="related__link">
+                  <div class="related__link related__link--static">
                     <span class="related__name">{{ item.title }}</span>
                     <span class="related__desc">{{ item.summary }}</span>
-                    <span class="related__arrow" aria-hidden="true">→</span>
-                  </RouterLink>
+                  </div>
                 </li>
               </ul>
             </section>
@@ -190,7 +195,7 @@ onMounted(load)
 <style scoped>
 .solution__hero {
   aspect-ratio: 16 / 7;
-  border-radius: var(--radius-lg);
+  border-radius: 0;
   margin-bottom: 80px;
 }
 
@@ -281,6 +286,11 @@ onMounted(load)
   transform: translateX(4px);
 }
 
+.related__link--static:hover {
+  border-color: var(--c-border);
+  transform: none;
+}
+
 .related__name {
   font-size: 16px;
   font-weight: 500;
@@ -353,7 +363,7 @@ onMounted(load)
   background: var(--c-surface);
 }
 
-@media (max-width: 980px) {
+@media (max-width: 993px) {
   .solution__hero {
     aspect-ratio: 16 / 10;
     margin-bottom: 48px;
@@ -367,12 +377,24 @@ onMounted(load)
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 767px) {
   .cell-list {
     grid-template-columns: 1fr;
   }
   .cell {
     padding: 22px;
   }
+}
+
+.detail-media-empty {
+  min-height: 240px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 0;
+  color: #64748b;
+  font-size: 14px;
 }
 </style>

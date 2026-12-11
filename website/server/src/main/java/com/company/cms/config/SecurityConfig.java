@@ -8,6 +8,8 @@ import com.company.cms.common.ErrorCode;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.access.AccessDeniedException;
@@ -29,10 +31,10 @@ import java.io.IOException;
 
 /**
  * 安全基线：
- * - 公开只读接口 /api/public/** 允许匿名；公开咨询提交与验证码发送单独排除 CSRF
+ * - 公开只读接口 /api/public/** 允许匿名；公开咨询提交单独排除 CSRF 并执行 Origin 校验
  * - 后台接口除 csrf / login 外均需登录，写操作需 CSRF
- * - 认证失败、越权、CSRF 失败都返回统一 JSON，不重定向到 HTML 页面
- * - 登录失败限流在认证过滤器之前检查
+ * - 认证失败、越权、CSRF 失败均返回统一 JSON
+ * - 登录限流过滤器仅注册在安全过滤链内，避免外层 Servlet 链双重执行
  */
 @Configuration
 @EnableWebSecurity
@@ -45,20 +47,31 @@ public class SecurityConfig {
     private final JsonAuthHandlers authHandlers;
     private final LoginRateLimitFilter rateLimitFilter;
     private final CmsUserDetailsService userDetailsService;
+    private final boolean cookieSecure;
 
     public SecurityConfig(JsonResponseWriter writer, JsonAuthHandlers authHandlers,
-                          LoginRateLimitFilter rateLimitFilter, CmsUserDetailsService userDetailsService) {
+                          LoginRateLimitFilter rateLimitFilter, CmsUserDetailsService userDetailsService,
+                          @Value("${server.servlet.session.cookie.secure:false}") boolean cookieSecure) {
         this.writer = writer;
         this.authHandlers = authHandlers;
         this.rateLimitFilter = rateLimitFilter;
         this.userDetailsService = userDetailsService;
+        this.cookieSecure = cookieSecure;
+    }
+
+    @Bean
+    public FilterRegistrationBean<LoginRateLimitFilter> disableLoginRateLimitAutoRegistration(
+            LoginRateLimitFilter filter) {
+        FilterRegistrationBean<LoginRateLimitFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
     }
 
     @Bean
     public SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
         CookieCsrfTokenRepository csrfRepository = CookieCsrfTokenRepository.withHttpOnlyFalse();
         csrfRepository.setHeaderName("X-CSRF-TOKEN");
-        csrfRepository.setCookieCustomizer(cookie -> cookie.path("/").sameSite("Lax"));
+        csrfRepository.setCookieCustomizer(cookie -> cookie.path("/").sameSite("Lax").secure(cookieSecure));
 
         http
                 .csrf(csrf -> csrf
@@ -83,7 +96,7 @@ public class SecurityConfig {
                         .logoutSuccessHandler(authHandlers)
                         .invalidateHttpSession(true)
                         .clearAuthentication(true)
-                        .deleteCookies("JSESSIONID"))
+                        .deleteCookies("SESSION", "JSESSIONID", "XSRF-TOKEN"))
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .requestCache(RequestCacheConfigurer::disable)
                 .addFilterBefore(rateLimitFilter, UsernamePasswordAuthenticationFilter.class)

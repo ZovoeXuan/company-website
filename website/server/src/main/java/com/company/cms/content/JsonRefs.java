@@ -11,11 +11,12 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 从草稿 JSON 中提取媒体引用与内容引用。
- * 1. 字段名以 MediaId 结尾表示单个媒体，以 MediaIds 结尾表示媒体数组；
- * 2. 正文 bodyHtml 中通过 data-media-id="123" 或 /api/public/media/123 引用的受控媒体也会被登记引用，
- *    确保正文中插入的受控图片在发布后可通过公开媒体接口访问，且在素材库中受引用保护。
- * 3. 关联内容使用 relatedCaseIds / relatedProductIds / relatedSolutionIds。
+ * 从草稿 JSON 中统一提取媒体引用与内容引用：
+ * 1. 字段名以 MediaId 结尾或精确为 mediaId 表示单个媒体，以 MediaIds 结尾表示媒体数组；
+ * 2. 任何包含 /api/(public|admin)/media/{id} 的 URL 字符串字段（如 pageHeroes、ABOUT 图片/视频）同样登记媒体引用，
+ *    避免线上 404 及素材库误判未引用；
+ * 3. 正文 bodyHtml 中通过 data-media-id 或受控地址引用的媒体一并登记；
+ * 4. 内容引用同时覆盖内容关联（related*Ids）与配置关联（HOME/NAVIGATION/SITE 的 contentIds 与 link）。
  */
 public final class JsonRefs {
 
@@ -31,12 +32,15 @@ public final class JsonRefs {
     private static final Pattern BODY_MEDIA_PATTERN = Pattern.compile(
             "(?:data-media-id\\s*=\\s*[\"'](\\d{1,18})[\"']|/api/(?:public|admin)/media/(\\d{1,18})(?:/file)?)");
 
+    private static final Pattern URL_MEDIA_PATTERN = Pattern.compile(
+            "^/api/(?:public|admin)/media/(\\d{1,18})(?:/file)?$");
+
     private JsonRefs() {
     }
 
     public static List<MediaRef> mediaRefs(JsonNode root) {
         List<MediaRef> refs = new ArrayList<>();
-        walk(root, "", refs);
+        walkMedia(root, "", refs);
         return refs;
     }
 
@@ -60,7 +64,18 @@ public final class JsonRefs {
         return refs;
     }
 
-    private static void walk(JsonNode node, String path, List<MediaRef> refs) {
+    /**
+     * 提取单例配置（HOME / NAVIGATION / SITE）中全部内容引用：
+     * - 所有名为 contentIds 的数组（HOME.services.groups[].contentIds、cases/customers/news.contentIds）
+     * - 所有动作对象（link / moreLink）中的 CONTENT 或带 contentId 的 CONSULT 引用
+     */
+    public static List<ContentRef> configContentRefs(JsonNode root) {
+        List<ContentRef> refs = new ArrayList<>();
+        walkConfigContent(root, "", refs);
+        return refs;
+    }
+
+    private static void walkMedia(JsonNode node, String path, List<MediaRef> refs) {
         if (node == null || node.isNull()) {
             return;
         }
@@ -70,14 +85,14 @@ public final class JsonRefs {
                 String childPath = path.isEmpty() ? name : path + "." + name;
                 JsonNode value = entry.getValue();
 
-                if (name.endsWith("MediaId")) {
+                if (name.endsWith("MediaId") || "mediaId".equals(name)) {
                     Long id = asLong(value);
                     if (id != null) {
                         refs.add(new MediaRef(childPath, id));
                     }
                     continue;
                 }
-                if (name.endsWith("MediaIds") && value.isArray()) {
+                if (name.endsWith("MediaIds") && value != null && value.isArray()) {
                     for (int i = 0; i < value.size(); i++) {
                         Long id = asLong(value.get(i));
                         if (id != null) {
@@ -90,13 +105,65 @@ public final class JsonRefs {
                     extractHtmlMediaRefs(value.asString(), childPath, refs);
                     continue;
                 }
-                walk(value, childPath, refs);
+                if (value != null && value.isString()) {
+                    Matcher m = URL_MEDIA_PATTERN.matcher(value.asString().trim());
+                    if (m.matches()) {
+                        long id = Long.parseLong(m.group(1));
+                        if (id > 0) {
+                            refs.add(new MediaRef(childPath, id));
+                        }
+                    }
+                    continue;
+                }
+                walkMedia(value, childPath, refs);
             }
             return;
         }
         if (node.isArray()) {
             for (int i = 0; i < node.size(); i++) {
-                walk(node.get(i), path + "[" + i + "]", refs);
+                walkMedia(node.get(i), path + "[" + i + "]", refs);
+            }
+        }
+    }
+
+    private static void walkConfigContent(JsonNode node, String path, List<ContentRef> refs) {
+        if (node == null || node.isNull()) {
+            return;
+        }
+        if (node.isObject()) {
+            // 识别统一 link 对象：{ type: "CONTENT"|"CONSULT", contentId: 123 }
+            JsonNode typeNode = node.get("type");
+            if (typeNode != null && typeNode.isString()) {
+                String type = typeNode.asString().trim().toUpperCase(java.util.Locale.ROOT);
+                if ("CONTENT".equals(type) || "CONSULT".equals(type)) {
+                    Long targetId = asLong(node.get("contentId"));
+                    if (targetId != null) {
+                        refs.add(new ContentRef(path.isEmpty() ? "link" : path, targetId));
+                    }
+                }
+            }
+
+            for (Map.Entry<String, JsonNode> entry : node.properties()) {
+                String name = entry.getKey();
+                String childPath = path.isEmpty() ? name : path + "." + name;
+                JsonNode value = entry.getValue();
+
+                if ("contentIds".equals(name) && value != null && value.isArray()) {
+                    for (int i = 0; i < value.size(); i++) {
+                        Long id = asLong(value.get(i));
+                        if (id != null) {
+                            refs.add(new ContentRef(childPath + "[" + i + "]", id));
+                        }
+                    }
+                    continue;
+                }
+                walkConfigContent(value, childPath, refs);
+            }
+            return;
+        }
+        if (node.isArray()) {
+            for (int i = 0; i < node.size(); i++) {
+                walkConfigContent(node.get(i), path + "[" + i + "]", refs);
             }
         }
     }

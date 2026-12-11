@@ -74,23 +74,20 @@ public final class MediaHttp {
 
     private static void copyRange(MediaService.StoredFile file, long start, long count,
                                   OutputStream out) throws IOException {
-        try (InputStream in = Files.newInputStream(file.path())) {
-            long skipped = 0;
-            while (skipped < start) {
-                long step = in.skip(start - skipped);
-                if (step <= 0) {
-                    throw new ApiException(ErrorCode.NOT_FOUND, "素材文件读取失败");
-                }
-                skipped += step;
-            }
-            byte[] buffer = new byte[8192];
+        try (java.nio.channels.SeekableByteChannel channel = Files.newByteChannel(file.path())) {
+            channel.position(start);
+            java.nio.ByteBuffer buffer = java.nio.ByteBuffer.allocate(8192);
             long remaining = count;
             while (remaining > 0) {
-                int read = in.read(buffer, 0, (int) Math.min(buffer.length, remaining));
+                buffer.clear();
+                if (remaining < buffer.capacity()) {
+                    buffer.limit((int) remaining);
+                }
+                int read = channel.read(buffer);
                 if (read < 0) {
                     break;
                 }
-                out.write(buffer, 0, read);
+                out.write(buffer.array(), 0, read);
                 remaining -= read;
             }
         }

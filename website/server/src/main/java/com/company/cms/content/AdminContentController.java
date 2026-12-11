@@ -1,6 +1,7 @@
 package com.company.cms.content;
 
 import com.company.cms.auth.CmsPrincipal;
+import com.company.cms.common.ApiException;
 import com.company.cms.common.ApiResponse;
 import com.company.cms.common.PageQuery;
 import com.company.cms.common.PageResult;
@@ -100,6 +101,43 @@ public class AdminContentController {
         return ApiResponse.ok(null, RequestIdFilter.currentId(request));
     }
 
+    @PostMapping("/{id}/discard-draft")
+    public ApiResponse<ContentService.ContentDetailView> discardDraft(
+            @PathVariable long id,
+            @RequestBody(required = false) Map<String, Object> body,
+            @RequestParam(required = false) Integer expectedLockVersion,
+            @AuthenticationPrincipal CmsPrincipal actor,
+            HttpServletRequest request) {
+        Integer lockVer = expectedLockVersion;
+        if (lockVer == null && body != null && body.get("expectedLockVersion") instanceof Number n) {
+            lockVer = n.intValue();
+        }
+        if (lockVer == null) {
+            throw ApiException.validation("expectedLockVersion", "缺少版本锁参数");
+        }
+        return ApiResponse.ok(contentService.discardDraft(id, lockVer, actor),
+                RequestIdFilter.currentId(request));
+    }
+
+    @PostMapping("/{id}/reset-version")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<ContentService.ContentDetailView> resetVersion(
+            @PathVariable long id,
+            @RequestBody(required = false) Map<String, Object> body,
+            @RequestParam(required = false) Integer expectedLockVersion,
+            @AuthenticationPrincipal CmsPrincipal actor,
+            HttpServletRequest request) {
+        Integer lockVer = expectedLockVersion;
+        if (lockVer == null && body != null && body.get("expectedLockVersion") instanceof Number n) {
+            lockVer = n.intValue();
+        }
+        if (lockVer == null) {
+            throw ApiException.validation("expectedLockVersion", "缺少版本锁参数");
+        }
+        return ApiResponse.ok(contentService.resetVersion(id, lockVer, actor),
+                RequestIdFilter.currentId(request));
+    }
+
     @PostMapping("/{id}/offline")
     @PreAuthorize("hasRole('ADMIN')")
     public ApiResponse<Void> offline(@PathVariable long id,
@@ -124,5 +162,17 @@ public class AdminContentController {
     public ApiResponse<List<Map<String, Object>>> references(@PathVariable long id,
                                                              HttpServletRequest request) {
         return ApiResponse.ok(contentService.referenceViews(id), RequestIdFilter.currentId(request));
+    }
+
+    public record ReorderRequest(String contentType, Long id, Integer targetPosition, List<Long> orderedIds) {
+    }
+
+    @PostMapping("/reorder")
+    public ApiResponse<Map<String, Object>> reorder(@RequestBody ReorderRequest body,
+                                                    @AuthenticationPrincipal CmsPrincipal actor,
+                                                    HttpServletRequest request) {
+        return ApiResponse.ok(
+                contentService.reorder(body.contentType(), body.id(), body.targetPosition(), body.orderedIds(), actor),
+                RequestIdFilter.currentId(request));
     }
 }

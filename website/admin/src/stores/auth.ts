@@ -34,10 +34,13 @@ async function login(username: string, password: string): Promise<CurrentUser> {
 }
 
 async function logout(): Promise<void> {
-  await request('/api/admin/auth/logout', { method: 'POST' })
-  clearCsrf()
-  current.value = null
-  loaded.value = true
+  try {
+    await request('/api/admin/auth/logout', { method: 'POST' })
+  } finally {
+    clearCsrf()
+    current.value = null
+    loaded.value = true
+  }
 }
 
 export function useAuth() {

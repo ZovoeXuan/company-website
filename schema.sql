@@ -1,10 +1,9 @@
--- 公司官网 CMS 业务表基线，目标 MySQL 8.4 / InnoDB / utf8mb4。
+-- 公司官网 CMS 业务表基线，目标 MySQL 8.4 / InnoDB / utf8mb4（已与 Flyway V1~V6 同步）。
 -- 在已创建且已明确选中的空测试数据库执行；本脚本不创建/选择/删除数据库。
 -- 仅建九张业务表，并初始化六条未发布的空配置草稿；不创建任何登录账号。
--- Spring Session JDBC 表须从项目实际依赖携带的 MySQL schema 单独迁移。
+-- Spring Session JDBC 表须从项目实际依赖携带的 MySQL schema 单独迁移（见 V2__spring_session.sql）。
 -- DATETIME 不携带时区：应用/JDBC 会话统一 UTC，应用必须填写 created_at/updated_at。
 -- 不使用 IF NOT EXISTS 或 INSERT IGNORE，避免掩盖迁移冲突。
--- 本交付仅经过静态核对，尚未在真实 MySQL 8.4 实例执行；详见 schema-notes.md。
 
 CREATE TABLE sys_user (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '对外 ID 序列化为字符串',
@@ -87,6 +86,7 @@ CREATE TABLE cms_category (
     PRIMARY KEY (id),
     UNIQUE KEY uk_category_active_name (category_type, active_published_name),
     KEY idx_category_public (category_type, publication_status, deleted, published_sort_order, id),
+    KEY idx_category_admin_list (deleted, category_type, updated_at DESC, id DESC),
     KEY idx_category_published_by (published_by),
     KEY idx_category_created_by (created_by),
     KEY idx_category_updated_by (updated_by),
@@ -135,6 +135,8 @@ CREATE TABLE cms_content (
     KEY idx_content_public_category (content_type, publication_status, deleted, published_category_id, published_sort_order, id),
     KEY idx_content_public_news (content_type, publication_status, deleted, published_display_time DESC, id DESC),
     KEY idx_content_public_news_category (content_type, publication_status, deleted, published_category_id, published_display_time DESC, id DESC),
+    KEY idx_content_admin_list (deleted, content_type, updated_at DESC, id DESC),
+    KEY idx_content_recent_pub (deleted, publication_status, published_at DESC, id DESC),
     KEY idx_content_published_category (published_category_id),
     KEY idx_content_published_by (published_by),
     KEY idx_content_created_by (created_by),
@@ -170,24 +172,35 @@ CREATE TABLE cms_media (
     original_name VARCHAR(255) NOT NULL,
     extension VARCHAR(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     mime_type VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    media_type VARCHAR(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'IMAGE' COMMENT 'IMAGE/VIDEO',
     byte_size BIGINT UNSIGNED NOT NULL,
     width INT UNSIGNED NOT NULL,
     height INT UNSIGNED NOT NULL,
+    duration_ms INT UNSIGNED NULL COMMENT '视频时长（毫秒），图片为空',
     uploaded_by BIGINT UNSIGNED NOT NULL,
     created_at DATETIME(3) NOT NULL,
     deleted TINYINT UNSIGNED NOT NULL DEFAULT 0,
     PRIMARY KEY (id),
     UNIQUE KEY uk_media_storage_key (storage_key),
     KEY idx_media_created (deleted, created_at DESC, id DESC),
+    KEY idx_media_type_time (deleted, media_type, created_at DESC, id DESC),
     KEY idx_media_uploader (uploaded_by),
     CONSTRAINT fk_media_uploaded_by FOREIGN KEY (uploaded_by) REFERENCES sys_user (id),
-    CONSTRAINT ck_media_extension CHECK (extension IN ('jpg', 'jpeg', 'png', 'webp')),
-    CONSTRAINT ck_media_mime CHECK (mime_type IN ('image/jpeg', 'image/png', 'image/webp')),
-    CONSTRAINT ck_media_size CHECK (byte_size BETWEEN 1 AND 5242880),
-    CONSTRAINT ck_media_pixels CHECK (width >= 1 AND height >= 1 AND CAST(width AS DECIMAL(20,0)) * height <= 20000000),
+    CONSTRAINT ck_media_type CHECK (media_type IN ('IMAGE', 'VIDEO')),
+    CONSTRAINT ck_media_extension CHECK (extension IN ('jpg', 'jpeg', 'png', 'webp', 'mp4', 'webm')),
+    CONSTRAINT ck_media_mime CHECK (mime_type IN ('image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm')),
+    CONSTRAINT ck_media_size CHECK (
+        (media_type = 'IMAGE' AND byte_size BETWEEN 1 AND 5242880)
+        OR (media_type = 'VIDEO' AND byte_size BETWEEN 1 AND 52428800)
+    ),
+    CONSTRAINT ck_media_pixels CHECK (
+        (media_type = 'VIDEO' AND width = 0 AND height = 0)
+        OR (media_type = 'IMAGE' AND width >= 1 AND height >= 1
+            AND CAST(width AS DECIMAL(20, 0)) * height <= 20000000)
+    ),
     CONSTRAINT ck_media_deleted CHECK (deleted IN (0, 1))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
-  COMMENT='首版仅图片；服务端验证并落盘成功后才写入记录';
+  COMMENT='图片与视频素材；服务端验证并落盘成功后才写入记录';
 
 CREATE TABLE cms_media_ref (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -286,6 +299,7 @@ CREATE TABLE sys_audit_log (
     created_at DATETIME(3) NOT NULL,
     PRIMARY KEY (id),
     KEY idx_audit_created (created_at DESC, id DESC),
+    KEY idx_audit_action_time (action, created_at DESC, id DESC),
     KEY idx_audit_actor_created (actor_id, created_at DESC, id DESC),
     KEY idx_audit_target (target_type, target_id, created_at DESC, id DESC),
     KEY idx_audit_request (request_id),

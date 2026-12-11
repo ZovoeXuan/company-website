@@ -40,10 +40,9 @@ public class CategoryService {
 
     public PageResult<CategoryView> list(String typeRaw, String keyword, PageQuery query) {
         ContentType type = typeRaw == null || typeRaw.isBlank() ? null : ContentType.parse(typeRaw);
-        List<CategoryView> items = repository.page(type, keyword, query).items().stream()
-                .map(this::toView).toList();
-        long total = repository.count(type, keyword);
-        return PageResult.of(items, query.page(), query.pageSize(), total);
+        PageResult<CategoryRow> page = repository.page(type, keyword, query);
+        List<CategoryView> items = page.items().stream().map(this::toView).toList();
+        return PageResult.of(items, query.page(), query.pageSize(), page.total());
     }
 
     public CategoryView detail(long id) {
@@ -55,6 +54,9 @@ public class CategoryService {
     @Transactional
     public String create(String typeRaw, JsonNode draft, CmsPrincipal actor) {
         ContentType type = ContentType.parse(typeRaw);
+        if (type == ContentType.CUSTOMER) {
+            throw ApiException.validation("categoryType", "客户标识不支持分类");
+        }
         JsonNode normalized = validateAndNormalize(draft);
         checkDuplicateName(type, normalized.get("name").asString(), null);
         long id = repository.insert(type, normalized, actor.id());
@@ -146,8 +148,9 @@ public class CategoryService {
         if (row.status().isPublished()) {
             throw new ApiException(ErrorCode.REFERENCED, "已发布的分类不能直接删除，请先下线");
         }
-        if (repository.countDraftReferences(id) > 0) {
-            throw new ApiException(ErrorCode.REFERENCED, "该分类仍被内容引用，无法删除");
+        if (repository.countDraftReferences(id) > 0
+                || repository.countAnyPublishedCategoryReferences(id) > 0) {
+            throw new ApiException(ErrorCode.REFERENCED, "该分类仍被内容（含已下线快照）引用，无法删除");
         }
         int updated = repository.logicalDelete(id, expectedLockVersion);
         if (updated == 0) {

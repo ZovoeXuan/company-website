@@ -65,7 +65,7 @@ public class AuthService {
         }
 
         String hash = passwordEncoder.encode(newPassword);
-        int updated = users.updatePassword(user.id(), hash, null);
+        int updated = users.updatePassword(user.id(), hash, user.lockVersion());
         if (updated != 1) {
             throw new ApiException(ErrorCode.VERSION_CONFLICT, "账号信息已变化，请重新登录后再试");
         }

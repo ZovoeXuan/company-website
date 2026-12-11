@@ -3,6 +3,7 @@ package com.company.cms.site;
 import com.company.cms.common.ApiException;
 import com.company.cms.content.ContentRepository;
 import com.company.cms.content.ContentRow;
+import com.company.cms.content.ContentType;
 import com.company.cms.media.MediaRepository;
 import com.company.cms.media.MediaRow;
 import org.springframework.stereotype.Service;
@@ -22,10 +23,14 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 首页公开聚合（支持深浅色首屏主题、8指标与11条折线引线、三圆点纵向切换舞台）。
+ * 首页公开与预览聚合：严格对齐 §6.4 固定顺序（hero → metrics → services → cases → customers → news → consultation），
+ * 批量预加载关联内容与媒体（消除重复查询），尊重全部区块开关与空组自动隐藏规则。
  */
 @Service
 public class HomeAggregateService {
+
+    private static final List<String> DEFAULT_SECTIONS = List.of(
+            "metrics", "services", "cases", "customers", "news", "consultation");
 
     private final SiteConfigRepository configs;
     private final ContentRepository contents;
@@ -69,10 +74,19 @@ public class HomeAggregateService {
         collectIds(cfg.get("news"), null, contentIds);
         Map<Long, ContentRow> contentMap = new HashMap<>(contents.findPublishedByIds(contentIds).stream()
                 .collect(Collectors.toMap(ContentRow::id, Function.identity())));
+
+        List<ContentRow> allPublishedCustomers =
+                contents.findPublished(ContentType.CUSTOMER, null, null, false, 0, 100);
+        for (ContentRow r : allPublishedCustomers) {
+            contentMap.putIfAbsent(r.id(), r);
+        }
+
+        List<ContentRow> latestNewsRows = List.of();
         JsonNode newsBlock = cfg.get("news");
         if (newsBlock != null && enabled(newsBlock) && "LATEST".equals(text(newsBlock, "mode"))) {
             int limit = newsBlock.get("limit") != null ? Math.max(1, Math.min(6, newsBlock.get("limit").asInt())) : 3;
-            for (ContentRow r : contents.findLatestPublishedNews(limit)) {
+            latestNewsRows = contents.findLatestPublishedNews(limit);
+            for (ContentRow r : latestNewsRows) {
                 contentMap.put(r.id(), r);
             }
         }
@@ -89,6 +103,12 @@ public class HomeAggregateService {
         if (groups != null && groups.isArray()) {
             for (JsonNode group : groups) {
                 addIfNumber(mediaIds, group.get("imageMediaId"));
+            }
+        }
+        JsonNode featureItems = cfg.get("features") == null ? null : cfg.get("features").get("items");
+        if (featureItems != null && featureItems.isArray()) {
+            for (JsonNode item : featureItems) {
+                addIfNumber(mediaIds, item.get("imageMediaId"));
             }
         }
         for (ContentRow content : contentMap.values()) {
@@ -108,30 +128,40 @@ public class HomeAggregateService {
 
         Map<String, Object> hero = hero(cfg.get("hero"), mediaMap);
         Map<String, Object> metrics = metrics(cfg.get("metrics"));
-        Map<String, Object> services = services(cfg.get("services"), contentMap, mediaMap, formEnabled);
         Map<String, Object> cases = cases(cfg.get("cases"), contentMap, mediaMap);
-        Map<String, Object> customers = customers(cfg.get("customers"), contentMap, mediaMap);
-        Map<String, Object> news = news(cfg.get("news"), contentMap, mediaMap);
+        Map<String, Object> customers = customers(cfg.get("customers"), contentMap, allPublishedCustomers, mediaMap);
+        Map<String, Object> news = news(cfg.get("news"), contentMap, latestNewsRows, mediaMap);
 
+        // 先确定可见锚点，再解析包含锚点的链接
         Set<String> anchors = new HashSet<>();
         if (metrics != null) anchors.add("metrics");
-        if (services != null) anchors.add("services");
         if (cases != null) anchors.add("cases");
         if (customers != null) anchors.add("customers");
         if (news != null) anchors.add("news");
-        anchors.add("consultation");
+        JsonNode consultationCfg = cfg.get("consultation");
+        boolean consultationEnabled = consultationCfg == null || enabled(consultationCfg);
+        if (consultationEnabled) anchors.add("consultation");
+
+        Map<String, Object> services = services(cfg.get("services"), contentMap, mediaMap, formEnabled, anchors);
+        if (services != null) anchors.add("services");
+        Map<String, Object> features = features(cfg.get("features"), mediaMap, formEnabled, anchors);
 
         enrichHeroLinks(hero, formEnabled, anchors);
+        Map<String, Object> consultation = consultationEnabled
+                ? consultation(consultationCfg, formEnabled, anchors)
+                : null;
+
         List<String> order = new ArrayList<>();
         JsonNode orderNode = cfg.get("sectionOrder");
         if (orderNode != null && orderNode.isArray()) {
             for (JsonNode n : orderNode) {
-                if (n != null && n.isString() && !order.contains(n.asString())) {
+                if (n != null && n.isString() && DEFAULT_SECTIONS.contains(n.asString())
+                        && !order.contains(n.asString())) {
                     order.add(n.asString());
                 }
             }
         }
-        for (String defKey : List.of("services", "cases", "customers", "news")) {
+        for (String defKey : DEFAULT_SECTIONS) {
             if (!order.contains(defKey)) {
                 order.add(defKey);
             }
@@ -139,14 +169,12 @@ public class HomeAggregateService {
         data.put("sectionOrder", order);
         data.put("hero", hero);
         data.put("metrics", metrics);
-        if (cfg.get("showcaseStages") != null && cfg.get("showcaseStages").isArray()) {
-            data.put("showcaseStages", cfg.get("showcaseStages"));
-        }
         data.put("services", services);
+        data.put("features", features);
         data.put("cases", cases);
         data.put("customers", customers);
         data.put("news", news);
-        data.put("consultation", consultation(cfg.get("consultation"), formEnabled, anchors));
+        data.put("consultation", consultation);
         return data;
     }
 
@@ -188,8 +216,8 @@ public class HomeAggregateService {
                 if (!enabled) continue;
                 String title = text(item, "title");
                 if (title.isBlank()) continue;
-                Map<String, Object> desktop = media(item.get("desktopMediaId"), mediaMap,
-                        text(item, "imageAlt").isBlank() ? title : text(item, "imageAlt"));
+                String alt = text(item, "imageAlt").isBlank() ? title : text(item, "imageAlt");
+                Map<String, Object> desktop = media(item.get("desktopMediaId"), mediaMap, alt);
                 Map<String, Object> view = new LinkedHashMap<>();
                 view.put("key", text(item, "key"));
                 view.put("title", title);
@@ -202,9 +230,8 @@ public class HomeAggregateService {
                 view.put("buttonTextColor", text(item, "buttonTextColor"));
                 view.put("kicker", text(item, "kicker"));
                 view.put("badgeText", text(item, "badgeText"));
-                view.put("watermark", text(item, "watermark"));
                 view.put("desktopImage", desktop);
-                view.put("mobileImage", media(item.get("mobileMediaId"), mediaMap, text(item, "imageAlt")));
+                view.put("mobileImage", media(item.get("mobileMediaId"), mediaMap, alt));
                 view.put("buttonText", text(item, "buttonText"));
                 view.put("_link", item.get("link"));
                 items.add(view);
@@ -261,16 +288,12 @@ public class HomeAggregateService {
         if (items.isEmpty()) return null;
         sortByOrder(list, items);
         Map<String, Object> result = blockView(block);
-        result.put("brandPrefix", block.has("brandPrefix") ? text(block, "brandPrefix") : "G");
-        if (block != null && block.get("hotspots") != null && block.get("hotspots").isArray()) {
-            result.put("hotspots", block.get("hotspots"));
-        }
         result.put("items", items);
         return result;
     }
 
     private Map<String, Object> services(JsonNode block, Map<Long, ContentRow> contentMap,
-                                          Map<Long, MediaRow> mediaMap, boolean formEnabled) {
+                                         Map<Long, MediaRow> mediaMap, boolean formEnabled, Set<String> anchors) {
         if (!enabled(block)) return null;
         List<Map<String, Object>> groups = new ArrayList<>();
         JsonNode list = block == null ? null : block.get("groups");
@@ -287,7 +310,8 @@ public class HomeAggregateService {
                     }
                 }
                 String title = text(group, "title");
-                if (title.isBlank() && cards.isEmpty() && group.get("imageMediaId") == null) continue;
+                // 允许无关联内容卡片的独立产品展示卡（只要填写了标题即可展示）
+                if (cards.isEmpty() && title.isBlank()) continue;
                 Map<String, Object> view = new LinkedHashMap<>();
                 view.put("key", text(group, "key"));
                 view.put("title", title);
@@ -297,15 +321,15 @@ public class HomeAggregateService {
                 JsonNode hNode = group.get("highlights");
                 if (hNode != null && hNode.isArray()) {
                     for (JsonNode h : hNode) {
-                        if (h != null && !h.asText().isBlank()) {
-                            highlightsList.add(h.asText().trim());
+                        if (h != null && !h.asString().isBlank()) {
+                            highlightsList.add(h.asString().trim());
                         }
                     }
                 }
                 view.put("highlights", highlightsList);
                 view.put("layout", text(group, "layout").isBlank() ? "auto" : text(group, "layout"));
-                view.put("image", media(group.get("imageMediaId"), mediaMap, text(group, "title")));
-                view.put("moreLink", links.resolve(group.get("moreLink"), null, formEnabled, Set.of()));
+                view.put("image", media(group.get("imageMediaId"), mediaMap, title));
+                view.put("moreLink", links.resolve(group.get("moreLink"), null, formEnabled, anchors));
                 view.put("items", cards);
                 groups.add(view);
             }
@@ -314,6 +338,52 @@ public class HomeAggregateService {
         sortByOrder(list, groups);
         Map<String, Object> result = blockView(block);
         result.put("groups", groups);
+        return result;
+    }
+
+    private Map<String, Object> features(JsonNode block, Map<Long, MediaRow> mediaMap,
+                                         boolean formEnabled, Set<String> anchors) {
+        if (block == null || !block.isObject()) return null;
+        if (!enabled(block)) {
+            Map<String, Object> disabled = new LinkedHashMap<>();
+            disabled.put("enabled", false);
+            disabled.put("items", List.of());
+            return disabled;
+        }
+        List<Map<String, Object>> items = new ArrayList<>();
+        JsonNode list = block.get("items");
+        if (list != null && list.isArray()) {
+            for (JsonNode item : list) {
+                String title = text(item, "title");
+                if (title.isBlank()) continue;
+                Map<String, Object> image = media(item.get("imageMediaId"), mediaMap, title);
+                String imageUrl = text(item, "imageUrl");
+                if (image == null && !imageUrl.isBlank()) {
+                    Map<String, Object> fallbackImg = new LinkedHashMap<>();
+                    fallbackImg.put("url", imageUrl);
+                    fallbackImg.put("alt", title);
+                    image = fallbackImg;
+                }
+                Map<String, Object> action = links.resolve(item.get("link"), null, formEnabled, anchors);
+                String url = action != null && action.get("url") != null ? String.valueOf(action.get("url")) : "";
+                String btnText = text(item, "buttonText");
+                Map<String, Object> view = new LinkedHashMap<>();
+                view.put("key", text(item, "key"));
+                view.put("title", title);
+                view.put("description", text(item, "description"));
+                view.put("buttonText", btnText.isBlank() ? "了解更多" : btnText);
+                view.put("image", image);
+                view.put("imageUrl", imageUrl);
+                view.put("link", action);
+                view.put("url", url);
+                items.add(view);
+            }
+        }
+        if (items.isEmpty()) return null;
+        sortByOrder(list, items);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("enabled", true);
+        result.put("items", items);
         return result;
     }
 
@@ -353,6 +423,9 @@ public class HomeAggregateService {
                 JsonNode json = content.published();
                 Map<String, Object> view = card(content, mediaMap);
                 view.put("customerName", text(json, "customerName"));
+                view.put("logo", media(json == null ? null : json.get("logoMediaId"), mediaMap, text(json, "customerName")));
+                view.put("quoteText", text(json, "quoteText"));
+                view.put("quoteAuthor", text(json, "quoteAuthor"));
                 view.put("industry", text(json, "industry"));
                 JsonNode outcomes = json == null ? null : json.get("outcomes");
                 view.put("outcomes", outcomes == null || outcomes.isNull() ? List.of() : outcomes);
@@ -367,40 +440,70 @@ public class HomeAggregateService {
     }
 
     private Map<String, Object> customers(JsonNode block, Map<Long, ContentRow> contentMap,
+                                          List<ContentRow> allPublishedCustomers,
                                           Map<Long, MediaRow> mediaMap) {
         if (!enabled(block)) return null;
         List<Map<String, Object>> items = new ArrayList<>();
+        Set<Long> addedIds = new LinkedHashSet<>();
         JsonNode ids = block == null ? null : block.get("contentIds");
         if (ids != null && ids.isArray()) {
             for (JsonNode idNode : ids) {
-                ContentRow content = contentMap.get(idNode.asLong());
-                if (content == null || content.contentType() != com.company.cms.content.ContentType.CUSTOMER) continue;
-                JsonNode json = content.published();
-                Map<String, Object> logo = media(json == null ? null : json.get("logoMediaId"), mediaMap,
-                        text(json, "logoAlt").isBlank() ? text(json, "title") : text(json, "logoAlt"));
-                if (logo == null) continue;
-                Map<String, Object> view = new LinkedHashMap<>();
-                view.put("id", String.valueOf(content.id()));
-                view.put("name", text(json, "title"));
-                view.put("logo", logo);
-                String website = text(json, "websiteUrl");
-                view.put("url", website.isBlank() ? null : website);
+                if (idNode == null || !idNode.isNumber()) continue;
+                long id = idNode.asLong();
+                if (addedIds.contains(id)) continue;
+                ContentRow content = contentMap.get(id);
+                if (content == null || content.contentType() != ContentType.CUSTOMER) continue;
+                Map<String, Object> view = customerItem(content, mediaMap);
+                if (view != null) {
+                    items.add(view);
+                    addedIds.add(id);
+                }
+            }
+        }
+        for (ContentRow content : allPublishedCustomers) {
+            if (addedIds.contains(content.id())) continue;
+            Map<String, Object> view = customerItem(content, mediaMap);
+            if (view != null) {
                 items.add(view);
+                addedIds.add(content.id());
             }
         }
         if (items.isEmpty()) return null;
         Map<String, Object> result = blockView(block);
+        result.put("marqueeEnabled", block != null && block.get("marqueeEnabled") != null
+                && block.get("marqueeEnabled").asBoolean(false));
+        result.put("marqueeSpeed", block != null && block.get("marqueeSpeed") != null
+                && block.get("marqueeSpeed").canConvertToInt()
+                ? Math.max(1, Math.min(10, block.get("marqueeSpeed").asInt()))
+                : 5);
         result.put("items", items);
         return result;
     }
 
-    private Map<String, Object> news(JsonNode block, Map<Long, ContentRow> contentMap, Map<Long, MediaRow> mediaMap) {
+    private Map<String, Object> customerItem(ContentRow content, Map<Long, MediaRow> mediaMap) {
+        JsonNode json = content.published();
+        String title = text(json, "title");
+        String logoAlt = text(json, "logoAlt");
+        String alt = !logoAlt.isBlank() ? logoAlt : (!title.isBlank() ? title : "客户标识");
+        Map<String, Object> logo = media(json == null ? null : json.get("logoMediaId"), mediaMap, alt);
+        if (logo == null) return null;
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("id", String.valueOf(content.id()));
+        view.put("name", title);
+        view.put("logo", logo);
+        String website = text(json, "websiteUrl");
+        view.put("url", website.isBlank() ? null : website);
+        return view;
+    }
+
+    private Map<String, Object> news(JsonNode block, Map<Long, ContentRow> contentMap,
+                                     List<ContentRow> latestNewsRows, Map<Long, MediaRow> mediaMap) {
         if (!enabled(block)) return null;
         String mode = text(block, "mode").isEmpty() ? "SELECTED" : text(block, "mode");
         int limit = block != null && block.get("limit") != null ? Math.max(1, Math.min(6, block.get("limit").asInt())) : 3;
         List<Map<String, Object>> items = new ArrayList<>();
         if ("LATEST".equals(mode)) {
-            for (ContentRow content : contents.findLatestPublishedNews(limit)) {
+            for (ContentRow content : latestNewsRows) {
                 items.add(newsItem(content, mediaMap));
             }
         } else {

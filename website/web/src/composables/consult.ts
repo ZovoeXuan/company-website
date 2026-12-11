@@ -1,5 +1,6 @@
 import { reactive } from 'vue'
 import { getContactPage, getHome, getSite } from '@/api/public'
+import { onLivePreviewScopeChange } from '@/composables/livePreviewBridge'
 import type { ContentType, LeadSourcePosition } from '@/data/types'
 
 export interface ConsultOptions {
@@ -38,7 +39,7 @@ const context = reactive<ConsultContextState>({
   loaded: false,
   loadError: false,
   formEnabled: false,
-  smsVerifyEnabled: true,
+  smsVerifyEnabled: false,
   privacyVersion: 1,
   formTitle: '预约产品演示与方案咨询',
   successText: '感谢您的留言，我们的顾问将在 1 个工作日内与您联系。',
@@ -80,7 +81,7 @@ export async function loadConsultContext(): Promise<ConsultContextState> {
         context.loadError = false
         context.formEnabled = contact?.formEnabled ?? site?.formEnabled ?? home?.formEnabled ?? false
         context.smsVerifyEnabled =
-          contact?.smsVerifyEnabled ?? site?.contact?.smsVerifyEnabled ?? true
+          contact?.smsVerifyEnabled ?? site?.contact?.smsVerifyEnabled ?? false
         context.privacyVersion = site?.privacyVersion ?? 1
         context.formTitle =
           contact?.formTitle || site?.contact?.formTitle || '预约产品演示与方案咨询'
@@ -97,6 +98,13 @@ export async function loadConsultContext(): Promise<ConsultContextState> {
   await loadingPromise
   return context
 }
+
+onLivePreviewScopeChange((scope) => {
+  if (scope === 'CONTACT' || scope === 'PRIVACY' || scope === 'SITE') {
+    context.loaded = false
+    void loadConsultContext()
+  }
+})
 
 export function useConsultDialog() {
   return { dialog, context, openConsult, closeConsult, loadConsultContext }

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { nextTick, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { ApiError, get, request } from '@/api/http'
+import { get, request } from '@/api/http'
 import { useAuth } from '@/stores/auth'
+import { formatApiError, formatTime } from '@/utils/format'
 
 interface UserRow {
   id: string
@@ -50,8 +51,13 @@ const rules: FormRules = {
     {
       validator: (_rule, value, callback) => {
         if (formMode.value === 'create') {
-          if (!value || String(value).length < 12) {
+          const str = String(value ?? '')
+          if (str.length < 12) {
             callback(new Error('新建账号初始密码至少 12 位'))
+            return
+          }
+          if (str.length > 128) {
+            callback(new Error('初始密码最长 128 位'))
             return
           }
         }
@@ -60,14 +66,6 @@ const rules: FormRules = {
       trigger: 'blur',
     },
   ],
-}
-
-function formatTime(value?: string | null) {
-  if (!value) return '-'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
 async function load() {
@@ -79,7 +77,7 @@ async function load() {
     rows.value = data.items
     total.value = data.total
   } catch (error) {
-    ElMessage.error(error instanceof ApiError ? error.message : '账号列表加载失败')
+    ElMessage.error(formatApiError(error, '账号列表加载失败'))
   } finally {
     loading.value = false
   }
@@ -98,6 +96,7 @@ function openCreate() {
   })
   Object.assign(original, { enabled: true, roleCode: 'EDITOR' })
   formVisible.value = true
+  void nextTick(() => formRef.value?.clearValidate())
 }
 
 function openEdit(row: UserRow) {
@@ -113,6 +112,7 @@ function openEdit(row: UserRow) {
   })
   Object.assign(original, { enabled: row.enabled, roleCode: row.role })
   formVisible.value = true
+  void nextTick(() => formRef.value?.clearValidate())
 }
 
 async function confirmSensitiveChange() {
@@ -129,12 +129,16 @@ async function confirmSensitiveChange() {
     }
   }
   if (original.roleCode === 'ADMIN' && editing.roleCode === 'EDITOR') {
+    const isSelf = editing.id === current.value?.id
+    const warnText = isSelf
+      ? '您正在将当前登录账号自身降级为编辑角色，降级后将立即失去管理员权限并被退出登录。确认继续？'
+      : `降级后「${editing.displayName || editing.username}」将失去发布、下线、删除与咨询处理权限。确认降级？`
     try {
-      await ElMessageBox.confirm(
-        `降级后「${editing.displayName || editing.username}」将失去发布、下线、删除与咨询处理权限。确认降级？`,
-        '角色变更确认',
-        { type: 'warning', confirmButtonText: '确认降级', cancelButtonText: '取消' },
-      )
+      await ElMessageBox.confirm(warnText, '角色变更确认', {
+        type: 'warning',
+        confirmButtonText: '确认降级',
+        cancelButtonText: '取消',
+      })
     } catch {
       return false
     }
@@ -175,7 +179,7 @@ async function submitForm() {
       formVisible.value = false
       await load()
     } catch (error) {
-      ElMessage.error(error instanceof ApiError ? error.message : '操作失败')
+      ElMessage.error(formatApiError(error, '操作失败'))
     } finally {
       submitting.value = false
     }
@@ -185,7 +189,7 @@ async function submitForm() {
 async function resetPassword(row: UserRow) {
   try {
     const { value: newPassword } = await ElMessageBox.prompt(
-      `请为「${row.displayName || row.username}」输入新密码（建议至少 12 位），重置后该账号所有在线会话将立即失效：`,
+      `请为「${row.displayName || row.username}」输入至少 12 位的新密码，重置后该账号所有在线会话将立即失效：`,
       '重置密码',
       {
         inputType: 'password',
@@ -210,7 +214,7 @@ async function resetPassword(row: UserRow) {
     await load()
   } catch (error) {
     if (error !== 'cancel') {
-      ElMessage.error(error instanceof ApiError ? error.message : '重置失败')
+      ElMessage.error(formatApiError(error, '重置失败'))
     }
   }
 }
@@ -299,16 +303,17 @@ onMounted(load)
         </el-form-item>
         <el-form-item label="角色权限" required>
           <el-select v-model="editing.roleCode" style="width: 100%">
-            <el-option label="EDITOR 内容编辑（保存草稿、上传素材、预览）" value="EDITOR" />
-            <el-option label="ADMIN 系统管理员（发布、下线、管理线索与账号）" value="ADMIN" />
+            <el-option label="EDITOR 内容编辑 · 保存草稿、上传素材与预览" value="EDITOR" />
+            <el-option label="ADMIN 系统管理员 · 发布、下线、管理线索与账号" value="ADMIN" />
           </el-select>
         </el-form-item>
         <el-form-item v-if="formMode === 'create'" label="初始密码" prop="initialPassword" required>
           <el-input
             v-model="editing.initialPassword"
             type="password"
+            maxlength="128"
             show-password
-            placeholder="建议至少 12 位，最长 128 位"
+            placeholder="12~128 位强密码"
           />
         </el-form-item>
         <el-form-item v-if="formMode === 'edit'" label="启用状态">

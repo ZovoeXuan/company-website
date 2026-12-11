@@ -67,4 +67,9 @@ public class PublicSiteConfigController {
     public ApiResponse<Map<String, Object>> page(@PathVariable String code, HttpServletRequest request) {
         return ApiResponse.ok(service.publicPage(code), RequestIdFilter.currentId(request));
     }
+
+    @GetMapping("/service-pages/{slug}")
+    public ApiResponse<Map<String, Object>> servicePage(@PathVariable String slug, HttpServletRequest request) {
+        return ApiResponse.ok(service.publicServicePage(slug), RequestIdFilter.currentId(request));
+    }
 }

@@ -1,23 +1,25 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import AdminLayout from '@/layouts/AdminLayout.vue'
-import LoginView from '@/views/LoginView.vue'
-import DashboardView from '@/views/DashboardView.vue'
-import UsersView from '@/views/UsersView.vue'
-import AuditLogsView from '@/views/AuditLogsView.vue'
-import PasswordView from '@/views/PasswordView.vue'
-import ContentListView from '@/views/ContentListView.vue'
-import ContentEditorView from '@/views/ContentEditorView.vue'
-import CategoryView from '@/views/CategoryView.vue'
-import MediaView from '@/views/MediaView.vue'
-import SiteSettingsView from '@/views/SiteSettingsView.vue'
-import NavigationView from '@/views/NavigationView.vue'
-import AboutPageView from '@/views/AboutPageView.vue'
-import ContactPageView from '@/views/ContactPageView.vue'
-import PrivacyPageView from '@/views/PrivacyPageView.vue'
-import HomeManageView from '@/views/HomeManageView.vue'
-import LeadListView from '@/views/LeadListView.vue'
-import PreviewHomeView from '@/views/PreviewHomeView.vue'
 import { useAuth } from '@/stores/auth'
+
+const AdminLayout = () => import('@/layouts/AdminLayout.vue')
+const LoginView = () => import('@/views/LoginView.vue')
+const DashboardView = () => import('@/views/DashboardView.vue')
+const UsersView = () => import('@/views/UsersView.vue')
+const AuditLogsView = () => import('@/views/AuditLogsView.vue')
+const PasswordView = () => import('@/views/PasswordView.vue')
+const ContentListView = () => import('@/views/ContentListView.vue')
+const ContentEditorView = () => import('@/views/ContentEditorView.vue')
+const CategoryView = () => import('@/views/CategoryView.vue')
+const MediaView = () => import('@/views/MediaView.vue')
+const SiteSettingsView = () => import('@/views/SiteSettingsView.vue')
+const NavigationView = () => import('@/views/NavigationView.vue')
+const AboutPageView = () => import('@/views/AboutPageView.vue')
+const ContactPageView = () => import('@/views/ContactPageView.vue')
+const PrivacyPageView = () => import('@/views/PrivacyPageView.vue')
+const ServicePagesView = () => import('@/views/ServicePagesView.vue')
+const HomeManageView = () => import('@/views/HomeManageView.vue')
+const LeadListView = () => import('@/views/LeadListView.vue')
+const PreviewHomeView = () => import('@/views/PreviewHomeView.vue')
 
 const contentRoutes = (slug: string, contentType: string, title: string) => [
   {
@@ -46,18 +48,17 @@ const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     { path: '/login', name: 'login', component: LoginView, meta: { public: true } },
-    // 全站实景交互工作台（含首页与全站 8 大页面及内容详情实时交互与直改）
     {
       path: '/preview/home',
       name: 'preview-home',
       component: PreviewHomeView,
-      meta: { title: '全站实景交互工作台' },
+      meta: { title: '草稿预演工作台' },
     },
     {
       path: '/preview/:slug/:id',
       name: 'preview-content',
       component: PreviewHomeView,
-      meta: { title: '内容详情实景交互编辑' },
+      meta: { title: '内容草稿预览' },
     },
     {
       path: '/',
@@ -65,15 +66,18 @@ const router = createRouter({
       children: [
         { path: '', redirect: '/dashboard' },
         { path: 'dashboard', component: DashboardView, meta: { title: '工作台' } },
+        { path: 'drafts', component: () => import('@/views/DraftsVersionsView.vue'), meta: { title: '草稿与版本' } },
+        { path: 'settings/navigation', component: NavigationView, meta: { title: '导航与页脚链接' } },
         { path: 'settings/site', component: SiteSettingsView, meta: { title: '全站设置' } },
-        { path: 'settings/navigation', component: NavigationView, meta: { title: '导航' } },
         { path: 'home', component: HomeManageView, meta: { title: '首页管理' } },
-        ...contentRoutes('products', 'PRODUCT', '产品'),
-        ...contentRoutes('solutions', 'SOLUTION', '解决方案'),
         ...contentRoutes('cases', 'CASE', '客户案例'),
         ...contentRoutes('news', 'NEWS', '新闻'),
+        ...contentRoutes('products', 'PRODUCT', '产品'),
+        { path: 'contents/solutions', redirect: '/pages/services' },
+        { path: 'contents/solutions/:pathMatch(.*)*', redirect: '/pages/services' },
         ...contentRoutes('customers', 'CUSTOMER', '客户标识'),
         { path: 'contents/categories', component: CategoryView, meta: { title: '内容分类' } },
+        { path: 'pages/services', component: ServicePagesView, meta: { title: '数字供应链专题' } },
         { path: 'pages/about', component: AboutPageView, meta: { title: '关于我们' } },
         { path: 'pages/contact', component: ContactPageView, meta: { title: '联系我们' } },
         { path: 'pages/privacy', component: PrivacyPageView, meta: { title: '隐私说明' } },
@@ -88,9 +92,6 @@ const router = createRouter({
   ],
 })
 
-/**
- * 未登录先去服务端确认一次会话，避免刷新页面被误判为未登录。
- */
 router.beforeEach(async (to) => {
   if (to.meta.public) {
     return true

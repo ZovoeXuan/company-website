@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>鑫链科技官网后台管理使用教程（前后台对应操作指南）</title>
+  <style>
+    :root {
+      --bg: #f5f7fb;
+      --surface: #ffffff;
+      --ink: #0f172a;
+      --muted: #475569;
+      --subtle: #64748b;
+      --line: #e2e8f0;
+      --brand: #2563eb;
+      --brand-soft: #eff6ff;
+      --green: #16a34a;
+      --green-soft: #f0fdf4;
+      --amber: #d97706;
+      --amber-soft: #fffbeb;
+      --red: #dc2626;
+      --red-soft: #fef2f2;
+      --dark: #0a0a0a;
+      --radius: 10px;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, -apple-system, sans-serif;
+      font-size: 15px;
+      line-height: 1.7;
+    }
+
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-track { background: #f1f5f9; }
+    ::-webkit-scrollbar-thumb { background: #94a3b8; }
+
+    /* 顶部栏 */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--line);
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .topbar__brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 16px;
+      color: var(--ink);
+    }
+    .topbar__badge {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--brand-soft);
+      color: var(--brand);
+    }
+    .topbar__search {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 0 1 380px;
+    }
+    .topbar__input {
+      width: 100%;
+      height: 36px;
+      padding: 0 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      font-size: 14px;
+      outline: none;
+      background: #f8fafc;
+    }
+    .topbar__input:focus {
+      border-color: var(--brand);
+      background: #fff;
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+    }
+    .btn-print {
+      height: 36px;
+      padding: 0 14px;
+      border: 1px solid var(--line);
+      background: #fff;
+      border-radius: 8px;
+      color: var(--ink);
+      font-size: 13px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-print:hover { border-color: var(--brand); color: var(--brand); }
+
+    /* 主体双栏布局 */
+    .layout {
+      max-width: 1380px;
+      margin: 0 auto;
+      padding: 24px;
+      display: grid;
+      grid-template-columns: 260px minmax(0, 1fr);
+      gap: 24px;
+      align-items: start;
+    }
+
+    /* 左侧目录 */
+    .sidebar {
+      position: sticky;
+      top: 76px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 16px 12px;
+      max-height: calc(100vh - 96px);
+      overflow-y: auto;
+    }
+    .sidebar__title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--subtle);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 0 10px 8px;
+      margin-bottom: 6px;
+      border-bottom: 1px solid var(--line);
+    }
+    .nav-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .nav-list a {
+      display: block;
+      padding: 7px 10px;
+      border-radius: 6px;
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 13.5px;
+      transition: all 0.15s ease;
+    }
+    .nav-list a:hover {
+      background: var(--brand-soft);
+      color: var(--brand);
+    }
+    .nav-list a.sub {
+      padding-left: 22px;
+      font-size: 13px;
+      color: var(--subtle);
+    }
+
+    /* 右侧文档主体 */
+    .content {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .hero-card {
+      background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
+      color: #fff;
+      border-radius: 12px;
+      padding: 28px 32px;
+    }
+    .hero-card h1 {
+      margin: 0 0 8px;
+      font-size: 26px;
+      line-height: 1.35;
+    }
+    .hero-card p {
+      margin: 0;
+      color: rgba(255, 255, 255, 0.86);
+      font-size: 14.5px;
+    }
+    .hero-meta {
+      margin-top: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .hero-pill {
+      font-size: 12.5px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.14);
+      color: #fff;
+    }
+
+    .section-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 24px 28px;
+      scroll-margin-top: 76px;
+    }
+    .section-card.is-hidden { display: none; }
+    .section-card h2 {
+      margin: 0 0 14px;
+      font-size: 20px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--line);
+    }
+    .section-card h3 {
+      margin: 20px 0 10px;
+      font-size: 16px;
+      color: var(--ink);
+    }
+    .num-tag {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 26px;
+      height: 26px;
+      padding: 0 7px;
+      border-radius: 6px;
+      background: var(--brand);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    /* 步骤条 */
+    .steps-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin: 14px 0;
+    }
+    .step-box {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 14px 16px;
+      background: #f8fafc;
+    }
+    .step-box__no {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--brand);
+      margin-bottom: 4px;
+    }
+    .step-box__title {
+      font-weight: 700;
+      font-size: 15px;
+      margin-bottom: 4px;
+    }
+    .step-box__desc {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    /* 提示框 */
+    .callout {
+      border-radius: 8px;
+      padding: 12px 16px;
+      margin: 12px 0;
+      font-size: 13.5px;
+      border-left: 4px solid var(--brand);
+      background: var(--brand-soft);
+      color: #1e3a8a;
+    }
+    .callout--warn {
+      border-left-color: var(--amber);
+      background: var(--amber-soft);
+      color: #92400e;
+    }
+    .callout--ok {
+      border-left-color: var(--green);
+      background: var(--green-soft);
+      color: #166534;
+    }
+    .callout--danger {
+      border-left-color: var(--red);
+      background: var(--red-soft);
+      color: #991b1b;
+    }
+
+    /* 表格 */
+    .table-wrap { overflow-x: auto; margin: 12px 0; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+    }
+    th, td {
+      border: 1px solid var(--line);
+      padding: 10px 12px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: #f8fafc;
+      font-weight: 700;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+    tr:hover td { background: #fafcff; }
+
+    /* 标签与代码 */
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12.5px;
+      background: #f1f5f9;
+      color: #0f172a;
+      padding: 2px 6px;
+      border-radius: 4px;
+      border: 1px solid #e2e8f0;
+    }
+    .path-badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 5px;
+      font-size: 12.5px;
+      font-weight: 600;
+      background: #eff6ff;
+      color: #1d4ed8;
+      border: 1px solid #bfdbfe;
+    }
+    .front-badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 5px;
+      font-size: 12.5px;
+      font-weight: 600;
+      background: #f0fdf4;
+      color: #15803d;
+      border: 1px solid #bbf7d0;
+    }
+
+    ul.clean {
+      margin: 8px 0;
+      padding-left: 20px;
+    }
+    ul.clean li { margin: 6px 0; }
+
+    details.faq {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 12px 16px;
+      margin-bottom: 10px;
+      background: #fafbfc;
+    }
+    details.faq summary {
+      font-weight: 700;
+      cursor: pointer;
+      color: var(--ink);
+    }
+    details.faq p {
+      margin: 8px 0 0;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+
+    .empty-search {
+      display: none;
+      text-align: center;
+      padding: 40px 20px;
+      background: #fff;
+      border: 1px dashed var(--line);
+      border-radius: 10px;
+      color: var(--subtle);
+    }
+
+    @media (max-width: 980px) {
+      .layout { grid-template-columns: 1fr; }
+      .sidebar { position: static; max-height: none; }
+      .steps-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 600px) {
+      .steps-grid { grid-template-columns: 1fr; }
+      .topbar { flex-wrap: wrap; }
+      .topbar__search { flex: 1 1 100%; }
+    }
+    @media print {
+      .topbar, .sidebar { display: none !important; }
+      .layout { display: block; padding: 0; }
+      .section-card { break-inside: avoid; box-shadow: none; margin-bottom: 14px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar__brand">
+      <span>鑫链科技 · 官网后台操作教程</span>
+      <span class="topbar__badge">前后台对照版</span>
+    </div>
+    <div class="topbar__search">
+      <input
+        id="searchInput"
+        class="topbar__input"
+        type="search"
+        placeholder="输入关键词快速查找（如：页脚、产品、案例、排序、地图、二维码）..."
+      />
+      <button class="btn-print" type="button" onclick="window.print()">打印 / 导出 PDF</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="sidebar__title">教程目录</div>
+      <ul class="nav-list">
+        <li><a href="#workflow">1. 必读：草稿与发布流程</a></li>
+        <li><a href="#map">2. 前后台位置对照总表</a></li>
+        <li><a href="#site">3. 站点管理（全站设置与导航）</a></li>
+        <li><a class="sub" href="#site-basic">3.1 基础信息、Logo 与备案</a></li>
+        <li><a class="sub" href="#site-footer">3.2 纯黑页脚栏、二维码与顺序</a></li>
+        <li><a class="sub" href="#site-heroes">3.3 栏目首屏横幅与产品价值卡</a></li>
+        <li><a class="sub" href="#site-stories">3.4 客户成功故事</a></li>
+        <li><a class="sub" href="#site-nav">3.5 顶部导航与数字供应链下拉</a></li>
+        <li><a href="#home">4. 首页管理（6 大区块）</a></li>
+        <li><a href="#content">5. 内容管理（产品 / 案例 / 新闻 / 标识）</a></li>
+        <li><a class="sub" href="#content-sort">5.1 拖拽与精准位次排序</a></li>
+        <li><a class="sub" href="#content-edit">5.2 列表封面 vs 正文插图</a></li>
+        <li><a href="#pages">6. 单页管理（专题 / 关于我们 / 联系 / 隐私）</a></li>
+        <li><a href="#media">7. 素材管理与引用保护</a></li>
+        <li><a href="#leads">8. 咨询管理、账号与日志</a></li>
+        <li><a href="#faq">9. 常见问题 FAQ</a></li>
+      </ul>
+    </aside>
+
+    <main class="content">
+      <section class="hero-card">
+        <h1>鑫链科技官网后台编辑与前台对应指南</h1>
+        <p>这份手册帮你 10 秒定位「想改官网上的哪一块，应该去后台哪个菜单编辑」，并掌握预览、排序、发布与回滚的标准做法。</p>
+        <div class="hero-meta">
+          <span class="hero-pill">快捷指令面板：<code>Ctrl + K</code> / <code>⌘ + K</code></span>
+          <span class="hero-pill">双版本机制：草稿预览 ↔ 线上生效</span>
+          <span class="hero-pill">发布后官网全端自动实时同步</span>
+        </div>
+      </section>
+
+      <div id="emptySearch" class="empty-search">没有找到匹配「<span id="emptyKeyword"></span>」的章节，请换个关键词试试。</div>
+
+      <!-- 1. 工作流 -->
+      <section id="workflow" class="section-card searchable">
+        <h2><span class="num-tag">1</span> 必读：为什么改完没立刻上官网？（草稿与发布机制）</h2>
+        <p>为防止误操作直接影响线上客户浏览，后台所有页面与文章都采用 <strong>「草稿版 + 线上发布版」双版本隔离</strong>：</p>
+        <div class="steps-grid">
+          <div class="step-box">
+            <div class="step-box__no">STEP 1</div>
+            <div class="step-box__title">编辑并「保存草稿」</div>
+            <div class="step-box__desc">修改文字或图片后点击蓝色 <strong>保存草稿</strong>。此时仅保存在后台草稿箱，外部访客看不到变化。</div>
+          </div>
+          <div class="step-box">
+            <div class="step-box__no">STEP 2</div>
+            <div class="step-box__title">「开启同屏实景预览」</div>
+            <div class="step-box__desc">点击右上角 <strong>开启同屏实景预览</strong>（或顶部 <strong>实景预演工作台</strong>），右侧直接渲染未发布的真实效果。</div>
+          </div>
+          <div class="step-box">
+            <div class="step-box__no">STEP 3</div>
+            <div class="step-box__title">点击「保存并发布」</div>
+            <div class="step-box__desc">确认预览无误后，管理员点击绿色 <strong>保存并发布</strong>（列表页点 <strong>发布</strong>），官网前台立即热更新生效。</div>
+          </div>
+          <div class="step-box">
+            <div class="step-box__no">STEP 4</div>
+            <div class="step-box__title">「历史版本」随时回滚</div>
+            <div class="step-box__desc">如果发布后发现改错，点右上角 <strong>历史版本</strong>（或左侧「草稿与版本中心」），可将任意历史快照还原回草稿后重新发布。</div>
+          </div>
+        </div>
+        <div class="callout">
+          <strong>快捷小技巧：</strong> 在后台任何页面按 <code>Ctrl + K</code>（Mac 为 <code>⌘ + K</code>），直接输入想改的模块名称（如「页脚」「案例」「发展历程」「二维码」）就能一步跳转，不用一层层找菜单。
+        </div>
+      </section>
+
+      <!-- 2. 全景对照总表 -->
+      <section id="map" class="section-card searchable">
+        <h2><span class="num-tag">2</span> 前后台位置对照总表（按官网位置反查后台入口）</h2>
+        <p>当你想修改官网前端的某个具体位置时，对照下表直接进入对应后台菜单：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>官网前端看到的位置</th>
+                <th>对应前台页面</th>
+                <th>去后台哪里改（菜单路径）</th>
+                <th>生效方式</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>顶部栏 Logo、网站标题、版权/ICP备案</td>
+                <td><span class="front-badge">全站公共头部 &amp; 底部</span></td>
+                <td><span class="path-badge">站点管理 → 全站设置 → 1. 基础信息</span></td>
+                <td>保存并发布后全站生效</td>
+              </tr>
+              <tr>
+                <td>顶部导航文字、数字供应链悬停下拉菜单</td>
+                <td><span class="front-badge">全站顶部导航栏</span></td>
+                <td><span class="path-badge">站点管理 → 导航与页脚链接</span></td>
+                <td>支持改文案、链接、增删列</td>
+              </tr>
+              <tr>
+                <td>页面最底部纯黑页脚（左4栏链接、右联系邮箱/二维码）</td>
+                <td><span class="front-badge">全站底部页脚</span></td>
+                <td><span class="path-badge">站点管理 → 全站设置 → 2. 页脚分组、二维码与邮箱</span></td>
+                <td>左栏可上下调序，右侧联系/语言区固定</td>
+              </tr>
+              <tr>
+                <td>首页 6 大屏（首屏轮播、4列产品卡、数字供应链轮播、标杆案例、合作伙伴墙、最新动态）</td>
+                <td><span class="front-badge">首页 /</span></td>
+                <td><span class="path-badge">首页管理</span>（对应 6 个页签）</td>
+                <td>保存并发布后首页同步更新</td>
+              </tr>
+              <tr>
+                <td>产品页顶部横幅大图、4个徽标、4张价值卡片</td>
+                <td><span class="front-badge">产品总览页 /products</span></td>
+                <td><span class="path-badge">站点管理 → 全站设置 → 3. 栏目首屏与横幅（产品中心）</span></td>
+                <td>修改 `/products` 顶部展示区</td>
+              </tr>
+              <tr>
+                <td>产品页下方 8 块左右交替图文产品模块</td>
+                <td><span class="front-badge">产品总览页 /products</span></td>
+                <td><span class="path-badge">内容管理 → 产品</span></td>
+                <td>列表排序即前台从上到下顺序</td>
+              </tr>
+              <tr>
+                <td>点击数字供应链下拉菜单进入的 9 个专题展示页</td>
+                <td><span class="front-badge">专题页 /services/*</span></td>
+                <td><span class="path-badge">单页管理 → 数字供应链专题页</span></td>
+                <td>按模块单独编辑并发布</td>
+              </tr>
+              <tr>
+                <td>客户案例页顶部横幅、案例卡片列表、行业分类Tab</td>
+                <td><span class="front-badge">客户案例 /cases</span></td>
+                <td>横幅：<span class="path-badge">全站设置 → 3. 栏目首屏</span><br />案例：<span class="path-badge">内容管理 → 客户案例</span></td>
+                <td>每页固定 8 条，严格按真实分类条数分页</td>
+              </tr>
+              <tr>
+                <td>客户案例底部的「客户成功故事」卡片（可点击看详情/视频）</td>
+                <td><span class="front-badge">客户案例 /cases 底部</span></td>
+                <td><span class="path-badge">站点管理 → 全站设置 → 4. 客户成功故事</span></td>
+                <td>支持绑定对应案例 ID 或视频</td>
+              </tr>
+              <tr>
+                <td>新闻中心顶部横幅、置顶大图、新闻卡片列表、新闻分类</td>
+                <td><span class="front-badge">新闻中心 /news</span></td>
+                <td>横幅：<span class="path-badge">全站设置 → 3. 栏目首屏</span><br />新闻：<span class="path-badge">内容管理 → 新闻</span></td>
+                <td>列表排第 1 的新闻在「全部新闻」第 1 页置顶显示</td>
+              </tr>
+              <tr>
+                <td>关于我们（首屏、公司简介、愿景使命价值观、发展历程、资质荣誉、全国网点地图、招贤纳士）</td>
+                <td><span class="front-badge">关于我们 /about</span></td>
+                <td><span class="path-badge">单页管理 → 关于我们</span>（含对应页签）</td>
+                <td>其中「新闻资讯」页签自动同步新闻中心</td>
+              </tr>
+              <tr>
+                <td>「立即咨询」弹窗表单、联系电话、表单提交提示语</td>
+                <td><span class="front-badge">联系我们 / 咨询弹窗</span></td>
+                <td><span class="path-badge">单页管理 → 联系我们</span></td>
+                <td>客户提交的线索统一进入「咨询管理」</td>
+              </tr>
+              <tr>
+                <td>全站客户 Logo 墙可选的客户标识池</td>
+                <td><span class="front-badge">首页合作伙伴 Logo 墙</span></td>
+                <td><span class="path-badge">内容管理 → 客户标识</span></td>
+                <td>在「首页管理 → 合作伙伴墙」挑选或排序</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 3. 站点管理 -->
+      <section id="site" class="section-card searchable">
+        <h2><span class="num-tag">3</span> 站点管理（全站设置 &amp; 导航与页脚链接）</h2>
+
+        <h3 id="site-basic">3.1 全站设置 → 1. 基础信息、Logo 与备案</h3>
+        <ul class="clean">
+          <li><strong>Logo / Favicon</strong>：点击「从素材中心选择」，建议 Logo 使用透明底 PNG 或高清 SVG/WebP。</li>
+          <li><strong>网站名称、一句话介绍（Slogan）与默认 SEO</strong>：用于浏览器标题栏与搜索引擎抓取摘要。</li>
+          <li><strong>版权声明、ICP 备案号与公安备案号</strong>：显示在官网最底部页脚最右侧栏。</li>
+        </ul>
+
+        <h3 id="site-footer">3.2 全站设置 → 2. 页脚分组、二维码与邮箱</h3>
+        <ul class="clean">
+          <li><strong>左侧功能导航分组（最多 5 组）</strong>：目前默认对应「数字供应链服务」「客户案例」「新闻中心」「关于我们」。每组标题和内部功能链接旁边都配有 <strong>「上移 / 下移」</strong> 按钮，可自由调整列的左右顺序与链接的上下顺序。</li>
+          <li><strong>右侧固定展示区</strong>：<code>联系我们</code>（邮箱列表）、<code>关注我们</code>（公众号/视频号二维码，支持上传多张）、<code>网站语言 / 隐私保护说明 / 版权备案</code> 固定排布在黑底页脚右侧。</li>
+        </ul>
+
+        <h3 id="site-heroes">3.3 全站设置 → 3. 栏目首屏与横幅</h3>
+        <p>统一配置 <strong>新闻中心</strong>、<strong>客户案例</strong>、<strong>产品中心</strong> 三个栏目的顶部 Banner：</p>
+        <ul class="clean">
+          <li>可切换背景类型：<code>默认光效背景</code> / <code>自定义背景图片</code> / <code>自定义背景视频</code>。</li>
+          <li><strong>产品中心专属扩展</strong>：除首屏横幅外，下方还可以直接修改 `/products` 顶部展示的 <strong>4 个徽标标签</strong>、<strong>主屏幕截图</strong> 以及 <strong>4 张价值卡片</strong>。</li>
+        </ul>
+
+        <h3 id="site-stories">3.4 全站设置 → 4. 客户成功故事</h3>
+        <p>对应客户案例页（`/cases`）最下方的双列故事卡片。每张卡片可配置客户引语、作者/项目组、公司名、实景封面、宣传视频，并可 <strong>绑定关联的「客户案例 ID」</strong>——绑定后前台用户点击该故事卡片会直接跳转到对应客户案例详情页。</p>
+
+        <h3 id="site-nav">3.5 导航与页脚链接</h3>
+        <ul class="clean">
+          <li><strong>主导航配置</strong>：管理顶部一行菜单文字与跳转目标，支持站内页面、固定锚点或外部 URL。</li>
+          <li><strong>数字供应链下拉菜单</strong>：配置鼠标悬停顶部「数字供应链服务」时弹出的分组卡片和子链接，支持挂载介绍视频标签。</li>
+        </ul>
+      </section>
+
+      <!-- 4. 首页管理 -->
+      <section id="home" class="section-card searchable">
+        <h2><span class="num-tag">4</span> 首页管理（所见即所得控制首页 6 大屏）</h2>
+        <p>进入 <span class="path-badge">首页管理</span>，顶部页签严格对应官网首页从上到下的视觉区块：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>后台页签</th>
+                <th>控制前台内容</th>
+                <th>操作要点</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>1. 首屏轮播</strong></td>
+                <td>首页第 1 屏全屏焦点图 / 视频与主标语按钮</td>
+                <td>支持添加多张轮播图、分别配置图片/视频、标题、副标题与按钮跳转目标。</td>
+              </tr>
+              <tr>
+                <td><strong>2. 核心产品卡片</strong></td>
+                <td>首页第 2 屏 4 列核心产品展示卡片</td>
+                <td>可编辑每张卡片的标题、卖点文案、图标/配图以及点击跳转的页面或产品。</td>
+              </tr>
+              <tr>
+                <td><strong>3. 数字供应链轮播</strong></td>
+                <td>首页第 3 屏核心能力场景轮播切换</td>
+                <td>配置场景亮点图文、指标数据与对应专题页链接。</td>
+              </tr>
+              <tr>
+                <td><strong>4. 标杆案例推荐</strong></td>
+                <td>首页第 4 屏精选客户案例轮播</td>
+                <td>从「客户案例」库里挑选要推荐上首页的标杆案例并设定显示顺序。</td>
+              </tr>
+              <tr>
+                <td><strong>5. 合作伙伴墙</strong></td>
+                <td>首页第 5 屏滚动/展示客户 Logo 墙</td>
+                <td>勾选已发布的「客户标识」优先置顶展示；其余已发布标识会自动补齐呈现。</td>
+              </tr>
+              <tr>
+                <td><strong>6. 最新动态推荐</strong></td>
+                <td>首页第 6 屏企业动态资讯</td>
+                <td>支持手动挑选置顶新闻，或自动按新闻排序拉取最新已发布动态。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 5. 内容管理 -->
+      <section id="content" class="section-card searchable">
+        <h2><span class="num-tag">5</span> 内容管理（产品 / 客户案例 / 新闻 / 客户标识 / 分类）</h2>
+        <p>涵盖 <strong>产品</strong>、<strong>客户案例</strong>、<strong>新闻</strong>、<strong>客户标识</strong> 四类列表，以及 <strong>内容分类</strong>（管理客户案例行业分类与新闻分类）。</p>
+
+        <h3 id="content-sort">5.1 统一精准排序操作（无需手算权重数字）</h3>
+        <div class="callout callout--ok">
+          <strong>当前已升级为「所见即前台顺序」：</strong> 后台列表第 1 条就是官网前台第 1 条，直接用以下 3 种方式即可调序，调完自动重编位次并实时同步前台，<strong>不会产生虚假「有未发布修改」标记</strong>：
+        </div>
+        <ul class="clean">
+          <li><strong>方式 A（同页拖拽）</strong>：在未筛选状态下，鼠标按住条目左侧 <code>⋮⋮</code> 把手，上下拖动到目标行松手即可完成换位。</li>
+          <li><strong>方式 B（精准插队）</strong>：点击蓝色位次号（如 <code>#5</code>），在弹出框里直接输入目标名次（例如输入 <code>2</code> 后按回车），该条目就会精准插到第 2 位，其余条目自动顺延。</li>
+          <li><strong>方式 C（一键置顶 / 上下微调）</strong>：直接点击位次号旁的 <code>置顶</code>、<code>↑</code>、<code>↓</code> 快速移动。</li>
+        </ul>
+
+        <h3 id="content-edit">5.2 编辑文章与产品时的关键注意事项</h3>
+        <ul class="clean">
+          <li><strong>列表封面素材 vs 正文图片</strong>：「列表封面素材」<strong>仅用于列表卡片与相关阅读缩略图</strong>，不会自动插入文章正文。如果需要在文章正文内展示图片或视频，请在下方「详情正文」富文本工具栏点击 <strong>「插入图片」</strong> 或 <strong>「插入视频」</strong>。</li>
+          <li><strong>摘要导语</strong>：建议控制简短精炼，会显示在列表卡片与详情摘要中。</li>
+          <li><strong>批量操作</strong>：勾选多条内容后，可使用顶部的 <strong>批量发布待发布项</strong> 或 <strong>批量下线选中项</strong>。</li>
+          <li><strong>跨页引用保护</strong>：点击列表行里的 <strong>「引用」</strong>，可查看该内容是否正在被首页或成功故事引用。被「线上生效」模块引用的内容需先解除引用才允许下线或删除。</li>
+        </ul>
+      </section>
+
+      <!-- 6. 单页管理 -->
+      <section id="pages" class="section-card searchable">
+        <h2><span class="num-tag">6</span> 单页管理（专题页 / 关于我们 / 联系我们 / 隐私说明）</h2>
+        <ul class="clean">
+          <li><strong>数字供应链专题页</strong>：对应前台 9 个 <code>/services/*</code> 深度展示页面（打造数字供应链体系、顶层方案设计、无纸化实施、全链路可视化协同、多源物联感知、在途定位追踪、数智化经营底座、设备与能耗监测、多维利润决策）。每个页面可独立编辑文案、图片与模块结构。</li>
+          <li><strong>关于我们（多页签结构）</strong>：
+            <ul class="clean">
+              <li><code>基本信息与简介</code>：首屏大图/文案、公司简介正文与配图、愿景/使命/价值观卡片。</li>
+              <li><code>发展历程</code>：添加或修改年份节点（如 2023、2024、2025）与对应大事记要点；前台支持左右箭头发/鼠标拖拽查看。</li>
+              <li><code>资质荣誉</code>：上传企业证书/奖牌图片与名称，前台网格展示且支持点击放大预览。</li>
+              <li><code>全国网点与地图</code>：编辑各地分支机构名称、电话、地址、实景照片与地图经纬百分比坐标（<code>mapX</code>/<code>mapY</code>），前台会自动把文字标在圆点右侧并在弹出实景图上方保留所有城市标注。</li>
+              <li><code>招贤纳士</code>：管理福利亮点卡片、招聘职位列表、工作地点环境图。</li>
+            </ul>
+          </li>
+          <li><strong>联系我们</strong>：管理「立即咨询」弹窗表单标题、提交成功提示语、公司对外邮箱、工作时间等。</li>
+          <li><strong>隐私说明</strong>：编辑官网底部「隐私保护说明」(`/privacy`) 正文条款。</li>
+        </ul>
+      </section>
+
+      <!-- 7. 素材管理 -->
+      <section id="media" class="section-card searchable">
+        <h2><span class="num-tag">7</span> 素材管理（全站图库与视频库）</h2>
+        <ul class="clean">
+          <li><strong>统一上传入口</strong>：支持拖拽或批量上传图片（JPG / PNG / WEBP，建议不超过 5MB）和视频（MP4 / WEBM，建议不超过 50MB）。</li>
+          <li><strong>按引用状态筛选</strong>：可筛选 <code>使用中</code> 与 <code>未引用</code> 素材。点击卡片下方 <strong>「引用详情」</strong> 可精准定位这张图/视频被哪个页面或哪篇文章使用，一键跳转编辑。</li>
+          <li><strong>防误删机制</strong>：正在被草稿或线上内容引用的素材禁止直接删除，避免官网出现裂图。</li>
+        </ul>
+      </section>
+
+      <!-- 8. 咨询、账号、日志 -->
+      <section id="leads" class="section-card searchable">
+        <h2><span class="num-tag">8</span> 咨询管理、账号与操作日志（管理员专属）</h2>
+        <ul class="clean">
+          <li><strong>咨询管理</strong>：集中接收前台「立即咨询」表单与「联系我们」提交的客户商机，支持按状态跟进标记（待联系 / 跟进中 / 已转化），并支持点击 <strong>「导出当前页 CSV」</strong> 下载整理。</li>
+          <li><strong>账号管理 &amp; 操作日志</strong>：可分配管理员（拥有发布、下线、删除权限）或编辑员账号；操作日志完整记录每一次新建、草稿保存、发布、排序调整与回滚操作，方便追溯。</li>
+        </ul>
+      </section>
+
+      <!-- 9. FAQ -->
+      <section id="faq" class="section-card searchable">
+        <h2><span class="num-tag">9</span> 常见问题快速排查（FAQ）</h2>
+
+        <details class="faq" open>
+          <summary>Q1：为什么我在后台改完内容保存了，打开官网还是旧的？</summary>
+          <p>请检查两件事：① 是否只点了「保存草稿」而没点绿色的 <strong>「保存并发布」</strong>；② 如果列表页标题旁出现橙色 <strong>「有未发布修改」</strong> 标签，说明当前改的只是草稿版，点击行末的 <strong>「发布」</strong> 按钮后官网才会更新。</p>
+        </details>
+
+        <details class="faq">
+          <summary>Q2：如何把第 8 条新闻或产品快速换到第 2 位，而不影响其他条目？</summary>
+          <p>直接去对应的内容列表页，点击该条目左侧的蓝色位次号 <code>#8</code>，输入 <code>2</code> 并点击确定（或按回车），系统会自动把它插到第 2 位，原本第 2~7 位的条目依次自动顺移为第 3~8 位，不用进编辑页。</p>
+        </details>
+
+        <details class="faq">
+          <summary>Q3：为什么列表页上传的「封面素材」没有出现在文章正文里？</summary>
+          <p>列表封面专门用于新闻/案例列表卡片和相关阅读缩略图展示，避免与正文首图重复。如果正文里需要配图，请直接在下方「详情正文」编辑器中点击「插入图片」放到想要的位置。</p>
+        </details>
+
+        <details class="faq">
+          <summary>Q4：新闻中心的「更多标签」按钮什么时候才会显示？</summary>
+          <p>当新闻分类比较少、一行能完整放下时，官网会自动隐藏「更多标签」按钮保持界面清爽；只有当后台新增了更多新闻分类导致一行放不下时，「更多标签」才会自动出现供访客展开查看。</p>
+        </details>
+
+        <details class="faq">
+          <summary>Q5：删某张图片或下线某篇文章时提示「存在线上引用」怎么办？</summary>
+          <p>点击弹窗或素材卡片上的 <strong>「引用详情」</strong>，即可看到是哪一页（例如首页标杆案例、全站设置二维码或某篇文章正文）正在使用它。先去对应位置换成新内容或取消勾选并发布，即可解除占用。</p>
+        </details>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      var input = document.getElementById('searchInput');
+      var cards = Array.prototype.slice.call(document.querySelectorAll('.searchable'));
+      var emptyBox = document.getElementById('emptySearch');
+      var emptyKw = document.getElementById('emptyKeyword');
+
+      input.addEventListener('input', function () {
+        var q = input.value.trim().toLowerCase();
+        var visibleCount = 0;
+        cards.forEach(function (card) {
+          var match = !q || card.textContent.toLowerCase().indexOf(q) !== -1;
+          card.classList.toggle('is-hidden', !match);
+          if (match) visibleCount += 1;
+        });
+        if (q && visibleCount === 0) {
+          emptyKw.textContent = input.value.trim();
+          emptyBox.style.display = 'block';
+        } else {
+          emptyBox.style.display = 'none';
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

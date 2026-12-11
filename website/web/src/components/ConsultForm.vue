@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { sendLeadSmsCode, submitLead } from '@/api/public'
 import { ApiError } from '@/api/http'
 import { useConsultDialog } from '@/composables/consult'
+import { isDraftPreviewMode } from '@/composables/previewMode'
 import type { ContentType, LeadSourcePosition } from '@/data/types'
 
 const props = withDefaults(
@@ -14,13 +15,26 @@ const props = withDefaults(
     initialDemand?: string
   }>(),
   {
-    sourcePosition: 'HOME',
+    sourcePosition: 'OTHER_CTA',
     contentType: undefined,
     contentId: undefined,
     successText: undefined,
     initialDemand: undefined,
   },
 )
+
+const VALID_SOURCE_POSITIONS = new Set([
+  'HOME_HERO',
+  'HOME_BOTTOM',
+  'PRODUCT_DETAIL',
+  'SOLUTION_DETAIL',
+  'CASE_DETAIL',
+  'CONTACT',
+  'FLOATING',
+  'NAVIGATION',
+  'FOOTER',
+  'OTHER_CTA',
+])
 
 const { context, loadConsultContext } = useConsultDialog()
 
@@ -133,9 +147,21 @@ function validate(): boolean {
 
 async function onSubmit() {
   serverError.value = ''
+  if (isDraftPreviewMode()) {
+    serverError.value = '当前为后台草稿预演模式，表单仅作界面展示，不会写入真实线索库'
+    return
+  }
   if (!validate()) return
   submitting.value = true
   try {
+    const normalizedSource = VALID_SOURCE_POSITIONS.has(props.sourcePosition)
+      ? props.sourcePosition
+      : 'OTHER_CTA'
+    const parsedContentId =
+      props.contentId && /^\d+$/.test(String(props.contentId).trim())
+        ? Number(String(props.contentId).trim())
+        : undefined
+
     const res = await submitLead(
       {
         name: form.name.trim(),
@@ -144,9 +170,9 @@ async function onSubmit() {
         companyName: form.company.trim(),
         demand: form.demand.trim() || '预约产品演示与方案咨询',
         sourcePath: window.location.pathname,
-        sourcePosition: props.sourcePosition,
-        contentType: props.contentType,
-        contentId: props.contentId ? Number(props.contentId) : undefined,
+        sourcePosition: normalizedSource,
+        contentType: parsedContentId !== undefined ? props.contentType : undefined,
+        contentId: parsedContentId,
         consent: form.privacyAgreed,
         consentVersion: context.privacyVersion || 1,
         hp: form.website,

@@ -154,12 +154,12 @@ onMounted(loadSolutions)
 
 .solution__link {
   display: grid;
-  grid-template-columns: 380px minmax(0, 1fr);
-  gap: 36px;
+  grid-template-columns: clamp(260px, 28dvw, 420px) minmax(0, 1fr);
+  gap: clamp(20px, 2.5dvw, 36px);
   align-items: center;
   padding: 20px;
   border: 1px solid var(--c-border);
-  border-radius: var(--radius);
+  border-radius: 0;
   background: #ffffff;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
@@ -171,7 +171,7 @@ onMounted(loadSolutions)
 
 .solution__media {
   aspect-ratio: 16 / 10;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
 }
 
 .solution__placeholder {
@@ -202,7 +202,7 @@ onMounted(loadSolutions)
   color: var(--c-brand);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 993px) {
   .solution__link {
     grid-template-columns: 1fr;
     gap: 18px;

@@ -1,6 +1,7 @@
 package com.company.cms.site;
 
 import com.company.cms.auth.CmsPrincipal;
+import com.company.cms.common.ApiException;
 import com.company.cms.common.ApiResponse;
 import com.company.cms.common.RequestIdFilter;
 import com.company.cms.site.dto.ConfigDraftRequest;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
@@ -38,6 +40,12 @@ public class AdminSiteConfigController {
                 RequestIdFilter.currentId(request));
     }
 
+    @GetMapping("/{key}/published")
+    public ApiResponse<Map<String, Object>> published(@PathVariable String key, HttpServletRequest request) {
+        return ApiResponse.ok(service.publishedView(SiteConfigKey.parse(key)),
+                RequestIdFilter.currentId(request));
+    }
+
     @PutMapping("/{key}/draft")
     public ApiResponse<Map<String, Object>> saveDraft(@PathVariable String key,
                                                       @Valid @RequestBody ConfigDraftRequest body,
@@ -56,5 +64,42 @@ public class AdminSiteConfigController {
         service.publish(SiteConfigKey.parse(key), body.expectedLockVersion(),
                 body.expectedDraftVersion(), actor);
         return ApiResponse.ok(null, RequestIdFilter.currentId(request));
+    }
+
+    @PostMapping("/{key}/discard-draft")
+    public ApiResponse<Map<String, Object>> discardDraft(
+            @PathVariable String key,
+            @RequestBody(required = false) Map<String, Object> body,
+            @RequestParam(required = false) Integer expectedLockVersion,
+            @AuthenticationPrincipal CmsPrincipal actor,
+            HttpServletRequest request) {
+        Integer lockVer = expectedLockVersion;
+        if (lockVer == null && body != null && body.get("expectedLockVersion") instanceof Number n) {
+            lockVer = n.intValue();
+        }
+        if (lockVer == null) {
+            throw ApiException.validation("expectedLockVersion", "缺少版本锁参数");
+        }
+        return ApiResponse.ok(service.discardDraft(SiteConfigKey.parse(key), lockVer, actor),
+                RequestIdFilter.currentId(request));
+    }
+
+    @PostMapping("/{key}/reset-version")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<Map<String, Object>> resetVersion(
+            @PathVariable String key,
+            @RequestBody(required = false) Map<String, Object> body,
+            @RequestParam(required = false) Integer expectedLockVersion,
+            @AuthenticationPrincipal CmsPrincipal actor,
+            HttpServletRequest request) {
+        Integer lockVer = expectedLockVersion;
+        if (lockVer == null && body != null && body.get("expectedLockVersion") instanceof Number n) {
+            lockVer = n.intValue();
+        }
+        if (lockVer == null) {
+            throw ApiException.validation("expectedLockVersion", "缺少版本锁参数");
+        }
+        return ApiResponse.ok(service.resetVersion(SiteConfigKey.parse(key), lockVer, actor),
+                RequestIdFilter.currentId(request));
     }
 }

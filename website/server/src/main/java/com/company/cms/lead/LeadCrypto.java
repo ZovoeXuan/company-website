@@ -32,11 +32,11 @@ public class LeadCrypto {
 
     public LeadCrypto(@Value("${cms.lead.encryption-key:}") String encryptionKeyBase64,
                       @Value("${cms.lead.hash-key:}") String hashKeyBase64) {
-        this.encryptionKey = key(encryptionKeyBase64, "CMS_LEAD_ENCRYPTION_KEY");
-        this.hashKey = key(hashKeyBase64, "CMS_LEAD_HASH_KEY");
+        this.encryptionKey = key(encryptionKeyBase64, "CMS_LEAD_ENCRYPTION_KEY", "AES");
+        this.hashKey = key(hashKeyBase64, "CMS_LEAD_HASH_KEY", "HmacSHA256");
     }
 
-    private SecretKeySpec key(String raw, String name) {
+    private SecretKeySpec key(String raw, String name, String algorithm) {
         if (raw == null || raw.isBlank()) {
             throw new IllegalStateException(name + " 未配置，咨询线索无法安全存储");
         }
@@ -49,7 +49,7 @@ public class LeadCrypto {
         if (bytes.length != 32) {
             throw new IllegalStateException(name + " 长度必须是 32 字节");
         }
-        return new SecretKeySpec(bytes, "AES");
+        return new SecretKeySpec(bytes, algorithm);
     }
 
     public byte[] encryptPhone(String phone) {
@@ -84,15 +84,6 @@ public class LeadCrypto {
         } catch (GeneralSecurityException ex) {
             throw new IllegalStateException("手机号解密失败", ex);
         }
-    }
-
-    /** 通用字段加密（复用同一信封格式），用于小鑫 API 密钥。 */
-    public byte[] encrypt(String plain) {
-        return encryptPhone(plain);
-    }
-
-    public String decrypt(byte[] envelope) {
-        return decryptPhone(envelope);
     }
 
     public byte[] payloadHash(String canonicalPayload) {

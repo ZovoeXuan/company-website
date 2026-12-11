@@ -3,14 +3,21 @@ package com.company.cms.common;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.DeadlockLoserDataAccessException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.List;
@@ -37,10 +44,6 @@ public class GlobalExceptionHandler {
                         RequestIdFilter.currentId(request)));
     }
 
-    /**
-     * 方法级权限拒绝（@PreAuthorize）发生在 Controller 调用中，不会经过安全过滤器的
-     * AccessDeniedHandler，必须在这里转成 403，否则会被兜底处理成 500。
-     */
     @ExceptionHandler(org.springframework.security.access.AccessDeniedException.class)
     public ResponseEntity<ApiResponse<Void>> handleAccessDenied(
             org.springframework.security.access.AccessDeniedException ex, HttpServletRequest request) {
@@ -65,16 +68,42 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(HandlerMethodValidationException.class)
     public ResponseEntity<ApiResponse<Void>> handleMethodValidation(HandlerMethodValidationException ex,
                                                                    HttpServletRequest request) {
-        List<FieldErrorItem> errors = ex.getAllErrors().stream()
-                .map(e -> new FieldErrorItem(String.valueOf(e.getCodes()), e.getDefaultMessage()))
+        List<FieldErrorItem> errors = ex.getParameterValidationResults().stream()
+                .flatMap(result -> {
+                    String paramName = result.getMethodParameter().getParameterName();
+                    String field = paramName != null ? paramName : "param";
+                    return result.getResolvableErrors().stream()
+                            .map(err -> new FieldErrorItem(field, err.getDefaultMessage()));
+                })
                 .toList();
         return build(ErrorCode.VALIDATION_ERROR, "请检查提交内容", errors, request);
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiResponse<Void>> handleTypeMismatch(MethodArgumentTypeMismatchException ex,
+                                                               HttpServletRequest request) {
+        String name = ex.getName() != null ? ex.getName() : "param";
+        return build(ErrorCode.VALIDATION_ERROR, "参数格式不正确",
+                List.of(new FieldErrorItem(name, "参数格式不正确")), request);
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMissingParam(MissingServletRequestParameterException ex,
+                                                               HttpServletRequest request) {
+        return build(ErrorCode.VALIDATION_ERROR, "缺少必填参数",
+                List.of(new FieldErrorItem(ex.getParameterName(), "缺少必填参数")), request);
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ApiResponse<Void>> handleUnreadable(HttpMessageNotReadableException ex,
                                                              HttpServletRequest request) {
         return build(ErrorCode.VALIDATION_ERROR, "请求内容格式不正确", null, request);
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleUnsupportedMedia(HttpMediaTypeNotSupportedException ex,
+                                                                   HttpServletRequest request) {
+        return build(ErrorCode.UNSUPPORTED_MEDIA, "不支持的请求内容类型", null, request);
     }
 
     @ExceptionHandler(NoResourceFoundException.class)
@@ -93,6 +122,23 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> handleUploadSize(MaxUploadSizeExceededException ex,
                                                              HttpServletRequest request) {
         return build(ErrorCode.FILE_TOO_LARGE, "文件超出大小限制", null, request);
+    }
+
+    @ExceptionHandler(MultipartException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMultipart(MultipartException ex, HttpServletRequest request) {
+        return build(ErrorCode.VALIDATION_ERROR, "文件上传请求格式不正确", null, request);
+    }
+
+    @ExceptionHandler(DuplicateKeyException.class)
+    public ResponseEntity<ApiResponse<Void>> handleDuplicateKey(DuplicateKeyException ex, HttpServletRequest request) {
+        return build(ErrorCode.VERSION_CONFLICT, "记录已存在或发生并发冲突，请刷新后重试", null, request);
+    }
+
+    @ExceptionHandler({DeadlockLoserDataAccessException.class, CannotAcquireLockException.class})
+    public ResponseEntity<ApiResponse<Void>> handleLockConflict(Exception ex, HttpServletRequest request) {
+        String requestId = RequestIdFilter.currentId(request);
+        log.warn("并发锁冲突 requestId={} uri={}", requestId, request.getRequestURI());
+        return build(ErrorCode.RETRYABLE_CONFLICT, ErrorCode.RETRYABLE_CONFLICT.defaultMessage(), null, request);
     }
 
     @ExceptionHandler(Exception.class)

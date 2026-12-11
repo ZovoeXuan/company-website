@@ -81,7 +81,7 @@ withDefaults(
 .page-head {
   position: relative;
   overflow: hidden;
-  padding: 112px 0 64px;
+  padding: clamp(92px, 8dvw, 136px) 0 clamp(48px, 4.5dvw, 76px);
 }
 
 .page-head--dark {
@@ -92,7 +92,7 @@ withDefaults(
 .page-head--light {
   background: var(--c-mist);
   color: var(--c-text);
-  padding: 104px 0 56px;
+  padding: clamp(88px, 7.2dvw, 124px) 0 clamp(44px, 4dvw, 68px);
 }
 
 .page-head__glow {
@@ -171,10 +171,10 @@ withDefaults(
 }
 
 .page-head__title {
-  font-size: clamp(30px, 4.2vw, 48px);
-  line-height: 1.04;
+  font-size: clamp(1.5rem, 0.9rem + 2vw, 3.125rem);
+  line-height: 1.12;
   font-weight: 600;
-  letter-spacing: -0.045em;
+  letter-spacing: -0.04em;
   color: var(--c-on-dark);
   max-width: 1120px;
 }
@@ -184,8 +184,8 @@ withDefaults(
 }
 
 .page-head__desc {
-  margin-top: 26px;
-  font-size: 17px;
+  margin-top: clamp(16px, 1.8dvw, 26px);
+  font-size: clamp(0.9375rem, 0.85rem + 0.3vw, 1.125rem);
   color: var(--c-on-dark-muted);
   max-width: 680px;
   line-height: 1.85;

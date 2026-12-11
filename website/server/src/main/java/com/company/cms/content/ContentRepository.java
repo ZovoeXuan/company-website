@@ -106,13 +106,13 @@ public class ContentRepository {
                 writeJson(draft), UtcTime.now(), actorId, id, expectedLockVersion);
     }
 
-    public int publish(long id, String title, Long categoryId, int sortOrder,
+    public int publish(long id, JsonNode normalizedPublished, String title, Long categoryId, int sortOrder,
                        LocalDateTime displayTime, int expectedLockVersion,
                        int expectedDraftVersion, Long actorId) {
         LocalDateTime now = UtcTime.now();
         return jdbc.update("""
                         UPDATE cms_content
-                           SET published_json = draft_json,
+                           SET published_json = ?,
                                published_title = ?,
                                published_category_id = ?,
                                published_sort_order = ?,
@@ -125,7 +125,7 @@ public class ContentRepository {
                                updated_at = ?
                          WHERE id = ? AND lock_version = ? AND draft_version = ? AND deleted = 0
                         """,
-                title, categoryId, sortOrder, displayTime, now, actorId, now,
+                writeJson(normalizedPublished), title, categoryId, sortOrder, displayTime, now, actorId, now,
                 id, expectedLockVersion, expectedDraftVersion);
     }
 
@@ -150,6 +150,44 @@ public class ContentRepository {
                 UtcTime.now(), id, expectedLockVersion);
     }
 
+    public int discardDraft(long id, int expectedLockVersion, Long actorId) {
+        return jdbc.update("""
+                        UPDATE cms_content
+                           SET draft_json = published_json,
+                               draft_version = published_version,
+                               lock_version = lock_version + 1,
+                               updated_at = ?,
+                               updated_by = ?
+                         WHERE id = ? AND lock_version = ?
+                           AND published_json IS NOT NULL AND published_version IS NOT NULL
+                           AND deleted = 0
+                        """,
+                UtcTime.now(), actorId, id, expectedLockVersion);
+    }
+
+    public int resetVersion(long id, int newDraftVersion, Integer newPublishedVersion,
+                            int expectedLockVersion, Long actorId) {
+        return jdbc.update("""
+                        UPDATE cms_content
+                           SET draft_version = ?,
+                               published_version = ?,
+                               lock_version = lock_version + 1,
+                               updated_at = ?,
+                               updated_by = ?
+                         WHERE id = ? AND lock_version = ? AND deleted = 0
+                        """,
+                newDraftVersion, newPublishedVersion, UtcTime.now(), actorId, id, expectedLockVersion);
+    }
+
+    public List<ContentRow> findActiveRecent(int limit) {
+        return jdbc.query("""
+                SELECT * FROM cms_content
+                 WHERE deleted = 0 AND content_type IN ('PRODUCT', 'CASE', 'NEWS', 'CUSTOMER')
+                 ORDER BY updated_at DESC, id DESC
+                 LIMIT ?
+                """, mapper, limit);
+    }
+
     public record AdminFilter(ContentType type, String keyword, Long categoryId,
                               PublicationStatus status, Boolean unpublishedChanges) {
     }
@@ -160,7 +198,35 @@ public class ContentRepository {
         args.add(limit);
         args.add(offset);
         return jdbc.query("SELECT * FROM cms_content" + where
-                + " ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?", mapper, args.toArray());
+                + " ORDER BY COALESCE(CAST(draft_json ->> '$.sortOrder' AS SIGNED), published_sort_order, 100) ASC, id DESC LIMIT ? OFFSET ?",
+                mapper, args.toArray());
+    }
+
+    public List<Long> findOrderedIdsByType(ContentType type) {
+        return jdbc.queryForList("""
+                SELECT id FROM cms_content
+                 WHERE content_type = ? AND deleted = 0
+                 ORDER BY COALESCE(CAST(draft_json ->> '$.sortOrder' AS SIGNED), published_sort_order, 100) ASC, id DESC
+                """, Long.class, type.name());
+    }
+
+    public int updateSortOrder(long id, int sortOrder) {
+        return jdbc.update("""
+                        UPDATE cms_content
+                           SET draft_json = JSON_SET(draft_json, '$.sortOrder', ?),
+                               published_sort_order = CASE
+                                   WHEN publication_status = 'PUBLISHED' OR published_sort_order IS NOT NULL
+                                   THEN ?
+                                   ELSE published_sort_order
+                               END,
+                               published_json = CASE
+                                   WHEN published_json IS NOT NULL
+                                   THEN JSON_SET(published_json, '$.sortOrder', ?)
+                                   ELSE NULL
+                               END
+                         WHERE id = ? AND deleted = 0
+                        """,
+                sortOrder, sortOrder, sortOrder, id);
     }
 
     public long count(AdminFilter filter) {
@@ -220,7 +286,7 @@ public class ContentRepository {
                     .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%");
         }
         sql.append(newsOrder
-                ? " ORDER BY published_display_time DESC, id DESC"
+                ? " ORDER BY published_sort_order ASC, published_display_time DESC, id DESC"
                 : " ORDER BY published_sort_order ASC, id DESC");
         sql.append(" LIMIT ? OFFSET ?");
         args.add(limit);
@@ -291,10 +357,11 @@ public class ContentRepository {
         return rows.stream().findFirst();
     }
 
-    public boolean existsPublishedCategory(Long categoryId) {
+    public boolean existsPublishedCategory(Long categoryId, ContentType type) {
         Long count = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM cms_category WHERE id = ? AND publication_status = 'PUBLISHED'"
-                        + " AND deleted = 0", Long.class, categoryId);
+                "SELECT COUNT(*) FROM cms_category WHERE id = ? AND category_type = ?"
+                        + " AND publication_status = 'PUBLISHED' AND deleted = 0",
+                Long.class, categoryId, type.name());
         return count != null && count > 0;
     }
 }

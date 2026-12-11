@@ -22,17 +22,46 @@
   --c-on-dark: #ffffff;
   --c-on-dark-muted: #94a3b8;
   --c-on-dark-line: rgba(255, 255, 255, 0.14);
-  /* 形状与布局尺度 */
+  /* 形状与布局尺度（5 档阶梯响应式版心） */
   --radius-sm: 6px;
   --radius: 10px;
   --radius-lg: 12px;
-  --max-width: 1240px;
-  --header-height: 68px;
+  --container-max: 100%;
+  --container-pad: 15px;
+  --max-width: var(--container-max);
+  --section-py: clamp(48px, 5.2dvw, 96px);
+  --section-py-tight: clamp(36px, 4dvw, 72px);
+  --header-height: 88px;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   font-family: 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
   color: var(--c-text);
+  color-scheme: light;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+}
+
+@media (min-width: 768px) {
+  :root {
+    --container-max: 750px;
+  }
+}
+
+@media (min-width: 993px) {
+  :root {
+    --container-max: 970px;
+  }
+}
+
+@media (min-width: 1200px) {
+  :root {
+    --container-max: 1170px;
+  }
+}
+
+@media (min-width: 1800px) {
+  :root {
+    --container-max: 1530px;
+  }
 }
 
 * {
@@ -41,6 +70,50 @@
 
 html {
   scroll-behavior: smooth;
+}
+
+::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+::-webkit-scrollbar-button:vertical {
+  display: none;
+}
+
+::-webkit-scrollbar-corner,
+::-webkit-scrollbar-track {
+  background-color: #f5f5f5;
+}
+
+::-webkit-scrollbar-thumb {
+  border-radius: 0;
+  background-color: #666666;
+}
+
+::-webkit-scrollbar-thumb:vertical:hover,
+::-webkit-scrollbar-thumb:vertical:active {
+  background-color: #666666;
+}
+
+html,
+body {
+  scrollbar-width: thin;
+  scrollbar-color: #666666 #f5f5f5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:focus-within {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -110,13 +183,31 @@ ol {
 
 .container {
   width: 100%;
-  max-width: var(--max-width);
-  margin: 0 auto;
-  padding: 0 32px;
+  max-width: var(--container-max);
+  margin-inline: auto;
+  padding-inline: var(--container-pad);
 }
 
 .container--wide {
-  max-width: 1380px;
+  width: 100%;
+  max-width: var(--container-max);
+  margin-inline: auto;
+  padding-inline: var(--container-pad);
+}
+
+/* 企业门户双层版心规范（随 5 档断点统一缩放） */
+.container--ems-wide {
+  width: 100%;
+  max-width: var(--container-max);
+  margin-inline: auto;
+  padding-inline: var(--container-pad);
+}
+
+.container--ems-focus {
+  width: 100%;
+  max-width: var(--container-max);
+  margin-inline: auto;
+  padding-inline: var(--container-pad);
 }
 
 .skip-link {
@@ -165,11 +256,11 @@ ol {
 
 /* 区块间距 */
 .section {
-  padding: 88px 0;
+  padding: var(--section-py) 0;
 }
 
 .section--tight {
-  padding: 64px 0;
+  padding: var(--section-py-tight) 0;
 }
 
 .section--surface {
@@ -199,7 +290,7 @@ ol {
 }
 
 .section-title {
-  font-size: clamp(26px, 3vw, 36px);
+  font-size: clamp(1.5rem, 1.05rem + 1.35vw, 2.375rem);
   line-height: 1.2;
   font-weight: 700;
   letter-spacing: -0.02em;
@@ -207,7 +298,7 @@ ol {
 
 .section-sub {
   margin-top: 12px;
-  font-size: 15px;
+  font-size: clamp(0.875rem, 0.82rem + 0.25vw, 1rem);
   color: var(--c-text-muted);
   max-width: 640px;
   line-height: 1.75;
@@ -326,7 +417,7 @@ ol {
   display: block;
   background: #ffffff;
   border: 1px solid var(--c-border);
-  border-radius: var(--radius);
+  border-radius: 0;
   overflow: hidden;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
@@ -384,7 +475,7 @@ ol {
 .media-frame {
   position: relative;
   overflow: hidden;
-  border-radius: var(--radius);
+  border-radius: 0;
   background: var(--c-navy-2);
 }
 
@@ -465,7 +556,7 @@ ol {
 }
 
 .prose img {
-  border-radius: var(--radius-sm);
+  border-radius: 0;
 }
 
 .visually-hidden {
@@ -498,35 +589,27 @@ ol {
   }
 }
 
-@media (max-width: 1080px) {
-  .section {
-    padding: 72px 0;
-  }
-  .grid--4 {
+@media (max-width: 993px) {
+  .grid--4,
+  .grid--3 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-@media (max-width: 860px) {
-  .container {
-    padding: 0 20px;
-  }
+@media (max-width: 767px) {
   .grid--3,
   .grid--2,
   .grid--4 {
     grid-template-columns: 1fr;
   }
-  .section {
-    padding: 56px 0;
-  }
   .section-head {
     flex-direction: column;
     align-items: flex-start;
     gap: 12px;
-    margin-bottom: 28px;
+    margin-bottom: 24px;
   }
 }
 
 .page-head + .section {
-  padding-top: 64px;
+  padding-top: clamp(40px, 4.5dvw, 72px);
 }

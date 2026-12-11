@@ -1,35 +1,244 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import ArticleBody from '../../../shared/ArticleBody.vue'
-import { get } from '@/api/http'
-import { getConfig, publishConfig, type ConfigView } from '@/api/site'
-import { publishContent } from '@/api/content'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import ScaledPreviewFrame from '@/components/ScaledPreviewFrame.vue'
+import { getConfig, publishConfig, type ConfigKey, type ConfigView } from '@/api/site'
+import { getContent, publishContent, type ContentView } from '@/api/content'
+import { notifyPublicSitePublished } from '@/composables/useConfig'
+import { SERVICE_PAGE_META } from '@/data/servicePageDefaults'
 import { useAuth } from '@/stores/auth'
+import { formatApiError } from '@/utils/format'
 
 const route = useRoute()
 const router = useRouter()
 const { current } = useAuth()
 const isAdmin = computed(() => current.value?.role === 'ADMIN')
 
+interface CorePageItem {
+  path: string
+  label: string
+  configKey: ConfigKey
+  editPath: string
+}
+
+const CORE_PAGES: CorePageItem[] = [
+  { path: '/', label: '官网首页', configKey: 'HOME', editPath: '/home' },
+  { path: '/about', label: '关于我们', configKey: 'ABOUT', editPath: '/pages/about' },
+  { path: '/cases', label: '客户案例', configKey: 'SITE', editPath: '/contents/cases' },
+  { path: '/news', label: '新闻中心', configKey: 'SITE', editPath: '/contents/news' },
+  { path: '/products', label: '产品中心', configKey: 'SITE', editPath: '/contents/products' },
+  { path: '/contact', label: '联系我们', configKey: 'CONTACT', editPath: '/pages/contact' },
+  { path: '/privacy', label: '隐私说明', configKey: 'PRIVACY', editPath: '/pages/privacy' },
+]
+
+interface QuickEditItem {
+  label: string
+  path: string
+}
+
+const CONFIG_KEYS: ConfigKey[] = ['SITE', 'NAVIGATION', 'HOME', 'ABOUT', 'CONTACT', 'PRIVACY']
+
 const isContentPreview = computed(() => Boolean(route.params.id))
 const contentId = computed(() => String(route.params.id || ''))
 const contentSlug = computed(() => String(route.params.slug || 'products'))
 
-const loading = ref(false)
+function resolveInitialPath(): string {
+  if (isContentPreview.value) {
+    if (contentSlug.value === 'products') return '/products'
+    return `/${contentSlug.value}/${encodeURIComponent(contentId.value)}`
+  }
+  const qPath = typeof route.query.path === 'string' ? route.query.path.trim() : ''
+  return qPath.startsWith('/') ? qPath : '/'
+}
+
+const activePath = ref<string>(resolveInitialPath())
+const previewMode = ref<'draft' | 'live'>('draft')
+const viewport = ref<'auto' | 'desktop' | 'tablet' | 'mobile'>('auto')
+const railOpen = ref(true)
+const iframeNonce = ref(Date.now())
+const iframeLoading = ref(true)
+const loadingMeta = ref(false)
 const publishing = ref(false)
-const viewport = ref<'desktop' | 'tablet' | 'mobile'>('desktop')
-const activeModule = ref<'home' | 'site' | 'navigation' | 'about' | 'contact' | 'privacy'>('home')
 
-const homePreview = ref<Record<string, any> | null>(null)
-const contentPreview = ref<Record<string, any> | null>(null)
-const configs = ref<Record<string, ConfigView<any>>>({})
+const configs = ref<Partial<Record<ConfigKey, ConfigView<any>>>>({})
+const contentMeta = ref<ContentView | null>(null)
+const previewFrameRef = ref<InstanceType<typeof ScaledPreviewFrame> | null>(null)
 
-const CONFIG_KEYS = ['SITE', 'NAVIGATION', 'HOME', 'ABOUT', 'CONTACT', 'PRIVACY'] as const
+const webOrigin = computed(() => {
+  if (typeof window === 'undefined') return ''
+  return import.meta.env.DEV
+    ? `${window.location.protocol}//${window.location.hostname}:5173`
+    : window.location.origin
+})
+
+const iframeSrc = computed(() => {
+  const path = activePath.value.startsWith('/') ? activePath.value : `/${activePath.value}`
+  return `${webOrigin.value}${path}?preview=${previewMode.value}&_t=${iframeNonce.value}`
+})
+
+const externalOpenUrl = computed(() => {
+  const path = activePath.value.startsWith('/') ? activePath.value : `/${activePath.value}`
+  return `${webOrigin.value}${path}?preview=${previewMode.value}`
+})
+
+const targetConfigKey = computed<ConfigKey>(() => {
+  if (activePath.value === '/' || activePath.value === '') return 'HOME'
+  if (activePath.value.startsWith('/about')) return 'ABOUT'
+  if (activePath.value.startsWith('/contact')) return 'CONTACT'
+  if (activePath.value.startsWith('/privacy')) return 'PRIVACY'
+  return 'SITE'
+})
+
+const activeConfigView = computed(() => configs.value[targetConfigKey.value] ?? null)
+
+const isContentDetailPath = computed(() =>
+  /^\/(products|cases|news)\/[^/]+$/.test(activePath.value),
+)
+
+const activeStatusInfo = computed(() => {
+  if ((isContentPreview.value || isContentDetailPath.value) && contentMeta.value) {
+    const c = contentMeta.value
+    const label =
+      c.status === 'PUBLISHED'
+        ? c.hasUnpublishedChanges
+          ? '已发布 有草稿修改'
+          : '已发布 与线上一致'
+        : c.status === 'OFFLINE'
+          ? '已下线'
+          : '未发布草稿'
+    const type: 'success' | 'warning' | 'info' =
+      c.status === 'PUBLISHED' && !c.hasUnpublishedChanges
+        ? 'success'
+        : c.status === 'PUBLISHED'
+          ? 'warning'
+          : 'info'
+    return {
+      moduleName: c.title || '内容详情',
+      label,
+      type,
+      versionText: `v${c.draftVersion} / ${c.publishedVersion ? `v${c.publishedVersion}` : '未发布'}`,
+    }
+  }
+  const cfg = activeConfigView.value
+  const keyNameMap: Record<ConfigKey, string> = {
+    HOME: '首页',
+    ABOUT: '关于我们',
+    CONTACT: '联系我们',
+    PRIVACY: '隐私说明',
+    SITE: '全站设置',
+    NAVIGATION: '导航菜单',
+  }
+  if (!cfg) {
+    return { moduleName: keyNameMap[targetConfigKey.value], label: '加载中', type: 'info' as const, versionText: '-' }
+  }
+  const label =
+    cfg.status === 'PUBLISHED'
+      ? cfg.hasUnpublishedChanges
+        ? '已发布 有草稿修改'
+        : '已发布 与线上一致'
+      : '未发布草稿'
+  const type: 'success' | 'warning' | 'info' =
+    cfg.status === 'PUBLISHED' && !cfg.hasUnpublishedChanges
+      ? 'success'
+      : cfg.status === 'PUBLISHED'
+        ? 'warning'
+        : 'info'
+  return {
+    moduleName: keyNameMap[targetConfigKey.value],
+    label,
+    type,
+    versionText: `v${cfg.draftVersion} / ${cfg.publishedVersion ? `v${cfg.publishedVersion}` : '未发布'}`,
+  }
+})
+
+const currentEditPath = computed(() => {
+  if (isContentPreview.value) {
+    return `/contents/${contentSlug.value}/${encodeURIComponent(contentId.value)}/edit`
+  }
+  const detailMatch = activePath.value.match(/^\/(products|cases|news)\/([^/]+)$/)
+  if (detailMatch && /^\d+$/.test(detailMatch[2]!)) {
+    return `/contents/${detailMatch[1]}/${encodeURIComponent(detailMatch[2]!)}/edit`
+  }
+  if (activePath.value.startsWith('/services/')) return '/pages/services'
+  const core = CORE_PAGES.find((p) => p.path === activePath.value)
+  return core?.editPath || '/home'
+})
+
+const quickEditLinks = computed<QuickEditItem[]>(() => {
+  if (activePath.value === '/' || activePath.value === '') {
+    return [
+      { label: '1. 首屏轮播焦点图', path: '/home?tab=hero' },
+      { label: '2. 核心产品卡片', path: '/home?tab=services' },
+      { label: '3. 核心服务轮播', path: '/home?tab=features' },
+      { label: '4. 标杆案例推荐', path: '/home?tab=cases' },
+      { label: '5. 合作客户标识', path: '/home?tab=customers' },
+      { label: '6. 新闻中心推荐', path: '/home?tab=news' },
+      { label: '顶栏导航与下拉菜单', path: '/settings/navigation' },
+      { label: '全站 Logo / 页脚 / 备案', path: '/settings/site' },
+    ]
+  }
+  if (activePath.value.startsWith('/about')) {
+    return [
+      { label: '1. 品牌与核心数值', path: '/pages/about?tab=basic' },
+      { label: '2. 发展历程时间轴', path: '/pages/about?tab=milestones' },
+      { label: '3. 荣誉与资质证书', path: '/pages/about?tab=qualifications' },
+      { label: '4. 分支机构与地图', path: '/pages/about?tab=offices' },
+      { label: '5. 新闻资讯联动', path: '/pages/about?tab=news' },
+      { label: '6. 招贤纳士与岗位', path: '/pages/about?tab=recruit' },
+    ]
+  }
+  if (activePath.value.startsWith('/services/')) {
+    const svcSlug = activePath.value.replace('/services/', '').split('?')[0] || ''
+    return [
+      {
+        label: '编辑当前数字供应链专题页',
+        path: svcSlug ? `/pages/services?slug=${encodeURIComponent(svcSlug)}` : '/pages/services',
+      },
+      { label: '编辑数字供应链下拉菜单', path: '/settings/navigation?tab=mega' },
+      { label: '编辑首页核心服务轮播', path: '/home?tab=features' },
+    ]
+  }
+  if (activePath.value.startsWith('/cases')) {
+    return [
+      { label: '管理客户案例列表', path: '/contents/cases' },
+      { label: '管理案例行业分类', path: '/contents/categories?type=CASE' },
+      { label: '配置页面底部「客户成功故事」', path: '/settings/site?tab=customerStories' },
+      { label: '修改案例页首屏横幅', path: '/settings/site?tab=pageHeroes' },
+    ]
+  }
+  if (activePath.value.startsWith('/news')) {
+    return [
+      { label: '管理新闻动态列表', path: '/contents/news' },
+      { label: '管理新闻栏目分类', path: '/contents/categories?type=NEWS' },
+      { label: '修改新闻页首屏横幅', path: '/settings/site?tab=pageHeroes' },
+    ]
+  }
+  if (activePath.value.startsWith('/products')) {
+    return [
+      { label: '管理核心产品列表', path: '/contents/products' },
+      { label: '修改产品页首屏横幅', path: '/settings/site?tab=pageHeroes' },
+    ]
+  }
+  if (activePath.value.startsWith('/contact')) {
+    return [
+      { label: '编辑联系我们与留资开关', path: '/pages/contact' },
+      { label: '管理客户咨询线索', path: '/leads' },
+    ]
+  }
+  if (activePath.value.startsWith('/privacy')) {
+    return [{ label: '编辑隐私说明正文', path: '/pages/privacy' }]
+  }
+  return [{ label: '全站设置与页脚', path: '/settings/site' }]
+})
+
+const customServiceSlugs = computed(() => {
+  const sp = configs.value.SITE?.draft?.servicePages
+  if (!sp || typeof sp !== 'object') return new Set<string>()
+  return new Set(Object.keys(sp))
+})
 
 interface HealthIssue {
-  level: 'warning' | 'info'
   module: string
   message: string
   actionPath: string
@@ -41,990 +250,571 @@ const healthIssues = computed<HealthIssue[]>(() => {
   const navCfg = configs.value.NAVIGATION?.draft
   const homeCfg = configs.value.HOME?.draft
   const contactCfg = configs.value.CONTACT?.draft
+  const privacyView = configs.value.PRIVACY
 
   if (!siteCfg?.siteName?.trim()) {
-    list.push({
-      level: 'warning',
-      module: '全站设置 (SITE)',
-      message: '尚未配置站点名称 (siteName)',
-      actionPath: '/settings/site',
-    })
-  }
-  if (!siteCfg?.defaultSeo?.title?.trim()) {
-    list.push({
-      level: 'info',
-      module: '全站设置 (SITE)',
-      message: '建议补充默认 SEO 标题',
-      actionPath: '/settings/site',
-    })
+    list.push({ module: '全站设置', message: '尚未填写站点名称', actionPath: '/settings/site' })
   }
   if (!Array.isArray(navCfg?.items) || navCfg.items.length === 0) {
-    list.push({
-      level: 'warning',
-      module: '顶部导航 (NAVIGATION)',
-      message: '尚未配置顶部主导航菜单项',
-      actionPath: '/settings/navigation',
-    })
+    list.push({ module: '导航配置', message: '尚未配置顶部主导航', actionPath: '/settings/navigation' })
   }
   if (!Array.isArray(homeCfg?.hero?.items) || homeCfg.hero.items.length === 0) {
-    list.push({
-      level: 'warning',
-      module: '首页管理 (HOME)',
-      message: '首页尚未配置首屏轮播焦点图',
-      actionPath: '/home?tab=hero',
-    })
+    list.push({ module: '首页管理', message: '首页尚未配置有效首屏条目', actionPath: '/home?tab=hero' })
   }
-  if (contactCfg?.formEnabled && !contactCfg?.phone && !siteCfg?.contact?.phone) {
-    list.push({
-      level: 'info',
-      module: '联系我们 (CONTACT)',
-      message: '已开启留资表单，建议同时配置官方咨询热线',
-      actionPath: '/pages/contact',
-    })
-  }
-  for (const key of CONFIG_KEYS) {
-    const cfg = configs.value[key]
-    if (cfg?.hasUnpublishedChanges) {
-      list.push({
-        level: 'info',
-        module: `${key} 配置`,
-        message: `草稿 v${cfg.draftVersion} 有尚未发布到线上的修改`,
-        actionPath: getEditorPathForConfig(key),
-      })
-    }
+  if (contactCfg?.formEnabled && privacyView?.status !== 'PUBLISHED') {
+    list.push({ module: '隐私说明', message: '开启留资前需先发布隐私说明', actionPath: '/pages/privacy' })
   }
   return list
 })
 
-function getEditorPathForConfig(key: string): string {
-  const map: Record<string, string> = {
-    SITE: '/settings/site',
-    NAVIGATION: '/settings/navigation',
-    HOME: '/home',
-    ABOUT: '/pages/about',
-    CONTACT: '/pages/contact',
-    PRIVACY: '/pages/privacy',
-  }
-  return map[key] || '/dashboard'
-}
-
-async function loadAll() {
-  loading.value = true
+async function loadMeta() {
+  loadingMeta.value = true
   try {
-    if (isContentPreview.value) {
-      contentPreview.value = await get<Record<string, any>>(
-        `/api/admin/preview/contents/${contentId.value}`,
-      )
+    const cfgResults = await Promise.all(CONFIG_KEYS.map((k) => getConfig<any>(k).catch(() => null)))
+    const nextMap: Partial<Record<ConfigKey, ConfigView<any>>> = {}
+    CONFIG_KEYS.forEach((k, idx) => {
+      if (cfgResults[idx]) nextMap[k] = cfgResults[idx]!
+    })
+    configs.value = nextMap
+
+    const detailMatch = activePath.value.match(/^\/(products|cases|news)\/([^/]+)$/)
+    const targetId = isContentPreview.value
+      ? contentId.value
+      : detailMatch && /^\d+$/.test(detailMatch[2]!)
+        ? detailMatch[2]!
+        : ''
+    if (targetId) {
+      const res = await getContent(targetId).catch(() => null)
+      contentMeta.value = res?.content ?? null
     } else {
-      const [homeData, ...cfgList] = await Promise.all([
-        get<Record<string, any>>('/api/admin/preview/home').catch(() => null),
-        ...CONFIG_KEYS.map((k) => getConfig(k).catch(() => null)),
-      ])
-      homePreview.value = homeData
-      const nextMap: Record<string, ConfigView<any>> = {}
-      CONFIG_KEYS.forEach((k, idx) => {
-        if (cfgList[idx]) nextMap[k] = cfgList[idx]!
-      })
-      configs.value = nextMap
+      contentMeta.value = null
     }
-  } catch (err: any) {
-    ElMessage.error(err?.message || '预览数据加载失败')
   } finally {
-    loading.value = false
+    loadingMeta.value = false
   }
 }
 
-async function handlePublishCurrentContent() {
-  const meta = contentPreview.value?.content
-  if (!meta) return
+function selectPage(path: string) {
+  if (activePath.value === path) {
+    refreshCanvas()
+    return
+  }
+  activePath.value = path
+  iframeLoading.value = true
+  iframeNonce.value = Date.now()
+  if (isContentPreview.value) {
+    void router.replace({ path: '/preview/home', query: path === '/' ? undefined : { path } })
+  }
+}
+
+function refreshCanvas() {
+  iframeLoading.value = true
+  iframeNonce.value = Date.now()
+  void loadMeta()
+}
+
+async function handlePublishCurrent() {
+  if (!isAdmin.value) return
+  try {
+    await ElMessageBox.confirm(
+      `确认发布「${activeStatusInfo.value.moduleName}」的最新草稿至公开官网？`,
+      '确认发布',
+      {
+        confirmButtonText: '确认发布',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    )
+  } catch {
+    return
+  }
+
   publishing.value = true
   try {
-    await publishContent(String(meta.id), meta.lockVersion, meta.draftVersion)
-    ElMessage.success('内容已正式发布上线')
-    await loadAll()
-  } catch (err: any) {
-    ElMessage.error(err?.message || '发布失败')
+    if ((isContentPreview.value || isContentDetailPath.value) && contentMeta.value) {
+      await publishContent(
+        contentMeta.value.id,
+        contentMeta.value.lockVersion,
+        contentMeta.value.draftVersion,
+      )
+      notifyPublicSitePublished('CONTENT')
+      ElMessage.success(`内容「${contentMeta.value.title}」已发布上线`)
+    } else {
+      const cfg = activeConfigView.value
+      if (!cfg) return
+      await publishConfig(targetConfigKey.value, cfg.lockVersion, cfg.draftVersion)
+      notifyPublicSitePublished(targetConfigKey.value)
+      ElMessage.success(`模块「${targetConfigKey.value}」已发布上线`)
+    }
+    refreshCanvas()
+  } catch (error) {
+    ElMessage.error(formatApiError(error, '发布失败'))
   } finally {
     publishing.value = false
   }
 }
 
-async function handlePublishConfigKey(key: string) {
-  const cfg = configs.value[key]
-  if (!cfg) return
-  publishing.value = true
-  try {
-    await publishConfig(key as Parameters<typeof publishConfig>[0], cfg.lockVersion, cfg.draftVersion)
-    ElMessage.success(`${key} 配置已发布上线`)
-    await loadAll()
-  } catch (err: any) {
-    ElMessage.error(err?.message || '发布失败')
-  } finally {
-    publishing.value = false
+function handleStudioMessage(event: MessageEvent) {
+  const win = previewFrameRef.value?.getContentWindow()
+  if (win && event.source !== win) return
+  if (event.data?.type === 'cms-preview:route' && typeof event.data.path === 'string') {
+    const nextPath = event.data.path.trim()
+    if (nextPath && nextPath.startsWith('/') && nextPath !== activePath.value) {
+      activePath.value = nextPath
+    }
   }
 }
 
-watch(() => route.fullPath, loadAll)
-onMounted(loadAll)
+watch(
+  () => [route.params.id, route.params.slug, route.query.path],
+  () => {
+    const nextPath = resolveInitialPath()
+    if (nextPath !== activePath.value) {
+      activePath.value = nextPath
+      iframeLoading.value = true
+      iframeNonce.value = Date.now()
+    }
+    void loadMeta()
+  },
+)
+
+watch(activePath, () => {
+  void loadMeta()
+})
+
+watch(previewMode, () => {
+  iframeLoading.value = true
+  iframeNonce.value = Date.now()
+})
+
+onMounted(async () => {
+  window.addEventListener('message', handleStudioMessage)
+  await loadMeta()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('message', handleStudioMessage)
+})
 </script>
 
 <template>
-  <div v-loading="loading" class="preview-workbench">
-    <!-- 顶部实景预览与发布体检控制栏 -->
-    <header class="pw-topbar">
-      <div class="pw-topbar__left">
-        <el-button link @click="router.push('/dashboard')">← 返回控制台</el-button>
-        <span class="pw-topbar__divider">|</span>
-        <strong class="pw-topbar__title">
-          {{ isContentPreview ? `内容草稿实景预览 #${contentId}` : '全站实景预览与发布体检工作台' }}
-        </strong>
-        <el-tag v-if="!isContentPreview" size="small" type="success">单渲染源真实数据契约</el-tag>
+  <div class="studio-shell">
+    <!-- 顶部实景预演控制条 -->
+    <header class="studio-bar">
+      <div class="studio-bar__left">
+        <el-button size="small" @click="router.push('/dashboard')">← 返回后台</el-button>
+        <button
+          type="button"
+          class="rail-toggle-btn"
+          :title="railOpen ? '收起页面目录' : '展开页面目录'"
+          @click="railOpen = !railOpen"
+        >
+          {{ railOpen ? '隐藏目录' : '展开目录' }}
+        </button>
+        <span class="studio-badge">1:1 实景预演工作台</span>
+        <div class="studio-status">
+          <span class="studio-status__mod">{{ activeStatusInfo.moduleName }}</span>
+          <el-tag size="small" :type="activeStatusInfo.type">{{ activeStatusInfo.label }}</el-tag>
+          <span class="studio-status__ver">{{ activeStatusInfo.versionText }}</span>
+        </div>
       </div>
 
-      <div class="pw-topbar__center">
+      <div class="studio-bar__center">
+        <el-radio-group v-model="previewMode" size="small">
+          <el-radio-button value="draft">草稿预演</el-radio-button>
+          <el-radio-button value="live">线上对比</el-radio-button>
+        </el-radio-group>
+
         <el-radio-group v-model="viewport" size="small">
-          <el-radio-button value="desktop">桌面端 (100%)</el-radio-button>
-          <el-radio-button value="tablet">平板端 (820px)</el-radio-button>
-          <el-radio-button value="mobile">移动端 (390px)</el-radio-button>
+          <el-radio-button value="auto">铺满自适应</el-radio-button>
+          <el-radio-button value="desktop">桌面 1440px</el-radio-button>
+          <el-radio-button value="tablet">平板 820px</el-radio-button>
+          <el-radio-button value="mobile">手机 390px</el-radio-button>
         </el-radio-group>
       </div>
 
-      <div class="pw-topbar__right">
-        <el-button size="small" @click="loadAll">刷新预览</el-button>
-        <template v-if="isContentPreview && contentPreview?.content">
-          <el-button
-            size="small"
-            type="primary"
-            plain
-            @click="router.push(`/contents/${contentSlug}/${contentId}/edit`)"
-          >
-            返回编辑器
-          </el-button>
-          <el-button
-            v-if="isAdmin"
-            size="small"
-            type="success"
-            :loading="publishing"
-            @click="handlePublishCurrentContent"
-          >
-            立即发布该内容
-          </el-button>
-        </template>
-        <template v-else>
-          <a href="/" target="_blank" class="pw-ext-link">新窗口打开线上官网 ↗</a>
-        </template>
+      <div class="studio-bar__right">
+        <el-button size="small" :loading="loadingMeta" @click="refreshCanvas">刷新画布</el-button>
+        <el-button size="small" type="primary" plain @click="router.push(currentEditPath)">
+          编辑当前页
+        </el-button>
+        <a :href="externalOpenUrl" target="_blank" rel="noopener noreferrer" class="ext-open-btn">
+          新窗口打开 ↗
+        </a>
+        <el-button
+          v-if="isAdmin"
+          size="small"
+          type="success"
+          :loading="publishing"
+          @click="handlePublishCurrent"
+        >
+          发布当前模块
+        </el-button>
       </div>
     </header>
 
-    <!-- 模式 A：单篇内容详情草稿实景预览 -->
-    <main v-if="isContentPreview" class="pw-stage-wrap">
-      <div class="pw-canvas" :class="`is-${viewport}`">
-        <template v-if="contentPreview">
-          <div class="pw-content-banner">
-            <div class="pw-content-banner__meta">
-              <el-tag size="small" effect="dark">{{ contentPreview.content?.contentType }}</el-tag>
-              <span v-if="contentPreview.categoryName">{{ contentPreview.categoryName }}</span>
-              <span>草稿版本 v{{ contentPreview.content?.draftVersion }}</span>
-            </div>
-            <h1 class="pw-content-banner__title">{{ contentPreview.title || '未命名标题' }}</h1>
-            <p v-if="contentPreview.summary" class="pw-content-banner__sub">
-              {{ contentPreview.summary }}
-            </p>
-          </div>
-
-          <div class="pw-content-body">
-            <!-- 产品结构化预览 -->
-            <div v-if="contentPreview.features?.length" class="pw-struct-sec">
-              <h2>核心能力与特性模块</h2>
-              <div class="pw-grid-3">
-                <div v-for="(f, idx) in contentPreview.features" :key="idx" class="pw-card">
-                  <span v-if="f.tag" class="pw-badge">{{ f.tag }}</span>
-                  <h3>{{ f.title }}</h3>
-                  <p>{{ f.description }}</p>
-                </div>
-              </div>
-            </div>
-
-            <div v-if="contentPreview.effectMetrics?.length" class="pw-struct-sec">
-              <h2>量化效果指标</h2>
-              <div class="pw-grid-4">
-                <div v-for="(m, idx) in contentPreview.effectMetrics" :key="idx" class="pw-metric">
-                  <strong>{{ m.displayValue }}</strong>
-                  <span>{{ m.label }}</span>
-                </div>
-              </div>
-            </div>
-
-            <!-- 方案结构化预览 -->
-            <div v-if="contentPreview.pains?.length" class="pw-struct-sec">
-              <h2>业务痛点</h2>
-              <div class="pw-grid-2">
-                <div v-for="(p, idx) in contentPreview.pains" :key="idx" class="pw-card">
-                  <h3>{{ p.title }}</h3>
-                  <p>{{ p.description }}</p>
-                </div>
-              </div>
-            </div>
-
-            <div v-if="contentPreview.benefits?.length" class="pw-struct-sec">
-              <h2>方案核心价值</h2>
-              <div class="pw-grid-2">
-                <div v-for="(b, idx) in contentPreview.benefits" :key="idx" class="pw-card">
-                  <h3>{{ b.title }}</h3>
-                  <p>{{ b.description }}</p>
-                </div>
-              </div>
-            </div>
-
-            <!-- 案例结构化预览 -->
-            <div v-if="contentPreview.outcomes?.length" class="pw-struct-sec">
-              <h2>关键量化成果</h2>
-              <div class="pw-grid-4">
-                <div v-for="(o, idx) in contentPreview.outcomes" :key="idx" class="pw-metric">
-                  <strong>{{ o.displayValue }}</strong>
-                  <span>{{ o.label }}</span>
-                </div>
-              </div>
-            </div>
-
-            <blockquote v-if="contentPreview.quoteText" class="pw-quote">
-              <p>“{{ contentPreview.quoteText }}”</p>
-              <footer v-if="contentPreview.quoteAuthor">—— {{ contentPreview.quoteAuthor }}</footer>
-            </blockquote>
-
-            <!-- 富文本正文（复用共享 ArticleBody 组件） -->
-            <div class="pw-struct-sec">
-              <h2>正文详情排版预览</h2>
-              <ArticleBody :html="contentPreview.bodyHtml" :title="contentPreview.title" />
-            </div>
-          </div>
-        </template>
-      </div>
-    </main>
-
-    <!-- 模式 B：全站配置实景预览与发布体检工作台 -->
-    <div v-else class="pw-main-layout">
-      <!-- 左侧：模块切换与发布体检侧栏 -->
-      <aside class="pw-sidebar">
-        <div class="pw-sidebar__section">
-          <h3 class="pw-sidebar__heading">预览模块切换</h3>
-          <div class="pw-nav-list">
-            <button
-              type="button"
-              class="pw-nav-btn"
-              :class="{ 'is-active': activeModule === 'home' }"
-              @click="activeModule = 'home'"
-            >
-              <span>首页草稿聚合预览 (HOME)</span>
-              <el-tag v-if="configs.HOME?.hasUnpublishedChanges" size="small" type="warning">待发布</el-tag>
-            </button>
-            <button
-              type="button"
-              class="pw-nav-btn"
-              :class="{ 'is-active': activeModule === 'site' }"
-              @click="activeModule = 'site'"
-            >
-              <span>全站与页脚配置 (SITE)</span>
-              <el-tag v-if="configs.SITE?.hasUnpublishedChanges" size="small" type="warning">待发布</el-tag>
-            </button>
-            <button
-              type="button"
-              class="pw-nav-btn"
-              :class="{ 'is-active': activeModule === 'navigation' }"
-              @click="activeModule = 'navigation'"
-            >
-              <span>顶栏与全景菜单 (NAVIGATION)</span>
-              <el-tag v-if="configs.NAVIGATION?.hasUnpublishedChanges" size="small" type="warning">待发布</el-tag>
-            </button>
-            <button
-              type="button"
-              class="pw-nav-btn"
-              :class="{ 'is-active': activeModule === 'about' }"
-              @click="activeModule = 'about'"
-            >
-              <span>关于我们单页 (ABOUT)</span>
-              <el-tag v-if="configs.ABOUT?.hasUnpublishedChanges" size="small" type="warning">待发布</el-tag>
-            </button>
-            <button
-              type="button"
-              class="pw-nav-btn"
-              :class="{ 'is-active': activeModule === 'contact' }"
-              @click="activeModule = 'contact'"
-            >
-              <span>联系我们与留资 (CONTACT)</span>
-              <el-tag v-if="configs.CONTACT?.hasUnpublishedChanges" size="small" type="warning">待发布</el-tag>
-            </button>
-            <button
-              type="button"
-              class="pw-nav-btn"
-              :class="{ 'is-active': activeModule === 'privacy' }"
-              @click="activeModule = 'privacy'"
-            >
-              <span>隐私说明单页 (PRIVACY)</span>
-              <el-tag v-if="configs.PRIVACY?.hasUnpublishedChanges" size="small" type="warning">待发布</el-tag>
-            </button>
-          </div>
+    <div class="studio-body">
+      <!-- 左侧页面地图 + 当前页快捷编辑 -->
+      <aside v-show="railOpen" class="studio-rail">
+        <div v-if="healthIssues.length > 0" class="rail-alert-box">
+          <div class="rail-alert-title">待完善项 {{ healthIssues.length }}</div>
+          <button
+            v-for="(issue, idx) in healthIssues"
+            :key="idx"
+            type="button"
+            class="rail-alert-item"
+            @click="router.push(issue.actionPath)"
+          >
+            <strong>{{ issue.module }}：</strong>{{ issue.message }} →
+          </button>
         </div>
 
-        <div class="pw-sidebar__section">
-          <h3 class="pw-sidebar__heading">全站发布前健康巡检 ({{ healthIssues.length }})</h3>
-          <div v-if="healthIssues.length === 0" class="pw-health-ok">
-            ✓ 所有核心配置均已就绪且全部同步发布
-          </div>
-          <ul v-else class="pw-health-list">
-            <li v-for="(issue, idx) in healthIssues" :key="idx" class="pw-health-item">
-              <div class="pw-health-item__top">
-                <el-tag size="small" :type="issue.level === 'warning' ? 'danger' : 'warning'">
-                  {{ issue.module }}
-                </el-tag>
-                <el-button link type="primary" size="small" @click="router.push(issue.actionPath)">
-                  去处理 →
-                </el-button>
-              </div>
-              <p class="pw-health-item__msg">{{ issue.message }}</p>
-            </li>
-          </ul>
+        <div class="rail-section">
+          <div class="rail-title">核心页面实景切换</div>
+          <button
+            v-for="item in CORE_PAGES"
+            :key="item.path"
+            type="button"
+            class="rail-link"
+            :class="{ 'is-active': activePath === item.path }"
+            @click="selectPage(item.path)"
+          >
+            <span>{{ item.label }}</span>
+            <span
+              v-if="configs[item.configKey]"
+              class="status-dot"
+              :class="
+                configs[item.configKey]?.status === 'PUBLISHED'
+                  ? configs[item.configKey]?.hasUnpublishedChanges
+                    ? 'dot-warn'
+                    : 'dot-ok'
+                  : 'dot-draft'
+              "
+              :title="
+                configs[item.configKey]?.hasUnpublishedChanges
+                  ? '有未发布草稿修改'
+                  : configs[item.configKey]?.status === 'PUBLISHED'
+                    ? '已发布'
+                    : '未发布'
+              "
+            ></span>
+          </button>
+        </div>
+
+        <div class="rail-section">
+          <div class="rail-title">数字供应链展示页</div>
+          <button
+            v-for="svc in SERVICE_PAGE_META"
+            :key="svc.slug"
+            type="button"
+            class="rail-link"
+            :class="{ 'is-active': activePath === `/services/${svc.slug}` }"
+            @click="selectPage(`/services/${svc.slug}`)"
+          >
+            <span class="rail-link__text">{{ svc.title }}</span>
+            <span v-if="customServiceSlugs.has(svc.slug)" class="mini-badge">已自定义</span>
+          </button>
+        </div>
+
+        <div class="rail-section">
+          <div class="rail-title">当前页直达编辑</div>
+          <button
+            v-for="q in quickEditLinks"
+            :key="q.path"
+            type="button"
+            class="rail-edit-btn"
+            @click="router.push(q.path)"
+          >
+            <span>{{ q.label }}</span>
+            <span class="rail-edit-arrow">编辑 →</span>
+          </button>
         </div>
       </aside>
 
-      <!-- 右侧：真实草稿数据画布预览 -->
-      <main class="pw-stage-wrap">
-        <div class="pw-canvas" :class="`is-${viewport}`">
-          <!-- 1. 首页草稿聚合预览 -->
-          <template v-if="activeModule === 'home'">
-            <div class="pw-module-bar">
-              <div>
-                <strong>首页草稿聚合视图 (/api/admin/preview/home)</strong>
-                <span class="pw-module-bar__sub">
-                  草稿 v{{ configs.HOME?.draftVersion ?? 1 }} · 线上 v{{ configs.HOME?.publishedVersion ?? '未发布' }}
-                </span>
-              </div>
-              <div class="pw-module-bar__actions">
-                <el-button size="small" @click="router.push('/home')">编辑首页配置</el-button>
-                <el-button
-                  v-if="isAdmin && configs.HOME?.hasUnpublishedChanges"
-                  size="small"
-                  type="success"
-                  :loading="publishing"
-                  @click="handlePublishConfigKey('HOME')"
-                >
-                  发布首页配置
-                </el-button>
-              </div>
-            </div>
-
-            <div v-if="homePreview" class="pw-home-body">
-              <!-- 首屏轮播 -->
-              <section class="pw-hero">
-                <template v-if="homePreview.hero?.items?.length">
-                  <div v-for="(slide, sIdx) in homePreview.hero.items" :key="sIdx" class="pw-hero-slide">
-                    <span v-if="slide.kicker || slide.badgeText" class="pw-badge">{{ slide.kicker || slide.badgeText }}</span>
-                    <h2>{{ slide.title || '未命名首屏标题' }}</h2>
-                    <p>{{ slide.subtitle }}</p>
-                    <div class="pw-hero-slide__foot">
-                      <el-tag size="small">{{ slide.buttonText || '了解详情' }}</el-tag>
-                      <el-button size="small" link type="primary" @click="router.push('/home?tab=hero')">
-                        修改此首屏 →
-                      </el-button>
-                    </div>
-                  </div>
-                </template>
-                <div v-else class="pw-empty-block">
-                  <p>尚未配置首页首屏焦点图</p>
-                  <el-button size="small" type="primary" @click="router.push('/home?tab=hero')">去配置首屏</el-button>
-                </div>
-              </section>
-
-              <!-- 指标带 -->
-              <section v-if="homePreview.metrics?.items?.length" class="pw-struct-sec">
-                <div class="pw-sec-head">
-                  <h2>{{ homePreview.metrics.title || '核心运营指标' }}</h2>
-                  <el-button size="small" link type="primary" @click="router.push('/home')">编辑指标</el-button>
-                </div>
-                <div class="pw-grid-4">
-                  <div v-for="(m, mIdx) in homePreview.metrics.items" :key="mIdx" class="pw-metric">
-                    <strong>{{ m.displayValue }}{{ m.unit || '' }}</strong>
-                    <span>{{ m.label }}</span>
-                  </div>
-                </div>
-              </section>
-
-              <!-- 服务分组 -->
-              <section class="pw-struct-sec">
-                <div class="pw-sec-head">
-                  <h2>{{ homePreview.services?.title || '核心产品与解决方案' }}</h2>
-                  <el-button size="small" link type="primary" @click="router.push('/home?tab=services')">
-                    编辑服务分组 →
-                  </el-button>
-                </div>
-                <div v-if="homePreview.services?.groups?.length" class="pw-grid-2">
-                  <div v-for="(grp, gIdx) in homePreview.services.groups" :key="gIdx" class="pw-card">
-                    <span v-if="grp.tag" class="pw-badge">{{ grp.tag }}</span>
-                    <h3>{{ grp.title }}</h3>
-                    <p>{{ grp.description }}</p>
-                    <div v-if="grp.items?.length" class="pw-subitems">
-                      <span v-for="it in grp.items" :key="it.id" class="pw-subtag">{{ it.title }}</span>
-                    </div>
-                  </div>
-                </div>
-                <p v-else class="pw-muted">尚未配置产品与方案分组</p>
-              </section>
-
-              <!-- 案例与新闻 -->
-              <section class="pw-struct-sec">
-                <div class="pw-sec-head">
-                  <h2>{{ homePreview.cases?.title || '精选客户案例' }} ({{ homePreview.cases?.items?.length || 0 }})</h2>
-                  <el-button size="small" link type="primary" @click="router.push('/home?tab=cases')">
-                    编辑精选案例 →
-                  </el-button>
-                </div>
-                <div v-if="homePreview.cases?.items?.length" class="pw-grid-3">
-                  <div v-for="c in homePreview.cases.items" :key="c.id" class="pw-card">
-                    <h3>{{ c.title }}</h3>
-                    <p>{{ c.summary }}</p>
-                  </div>
-                </div>
-                <p v-else class="pw-muted">当前无已关联案例</p>
-              </section>
-            </div>
-          </template>
-
-          <!-- 2. 全站设置预览 -->
-          <template v-else-if="activeModule === 'site'">
-            <div class="pw-module-bar">
-              <strong>全站品牌、SEO 与页脚配置草稿 (SITE)</strong>
-              <div class="pw-module-bar__actions">
-                <el-button size="small" @click="router.push('/settings/site')">编辑全站设置</el-button>
-                <el-button
-                  v-if="isAdmin && configs.SITE?.hasUnpublishedChanges"
-                  size="small"
-                  type="success"
-                  :loading="publishing"
-                  @click="handlePublishConfigKey('SITE')"
-                >
-                  发布全站设置
-                </el-button>
-              </div>
-            </div>
-            <div class="pw-content-body">
-              <el-descriptions :column="2" border>
-                <el-descriptions-item label="站点名称">{{ configs.SITE?.draft?.siteName || '未配置' }}</el-descriptions-item>
-                <el-descriptions-item label="品牌标语">{{ configs.SITE?.draft?.slogan || '未配置' }}</el-descriptions-item>
-                <el-descriptions-item label="默认 SEO 标题">{{ configs.SITE?.draft?.defaultSeo?.title || '未配置' }}</el-descriptions-item>
-                <el-descriptions-item label="版权信息">{{ configs.SITE?.draft?.copyrightText || '未配置' }}</el-descriptions-item>
-                <el-descriptions-item label="ICP 备案号">{{ configs.SITE?.draft?.icpText || '未配置' }}</el-descriptions-item>
-                <el-descriptions-item label="页脚分组数">{{ configs.SITE?.draft?.footerGroups?.length || 0 }} 组</el-descriptions-item>
-              </el-descriptions>
-            </div>
-          </template>
-
-          <!-- 3. 顶栏导航预览 -->
-          <template v-else-if="activeModule === 'navigation'">
-            <div class="pw-module-bar">
-              <strong>顶栏主导航与全景下拉菜单草稿 (NAVIGATION)</strong>
-              <div class="pw-module-bar__actions">
-                <el-button size="small" @click="router.push('/settings/navigation')">编辑导航配置</el-button>
-                <el-button
-                  v-if="isAdmin && configs.NAVIGATION?.hasUnpublishedChanges"
-                  size="small"
-                  type="success"
-                  :loading="publishing"
-                  @click="handlePublishConfigKey('NAVIGATION')"
-                >
-                  发布导航配置
-                </el-button>
-              </div>
-            </div>
-            <div class="pw-content-body">
-              <h3>主导航项 ({{ configs.NAVIGATION?.draft?.items?.length || 0 }})</h3>
-              <div class="pw-grid-3" style="margin-top: 12px;">
-                <div v-for="(item, idx) in configs.NAVIGATION?.draft?.items || []" :key="idx" class="pw-card">
-                  <h3>{{ item.label }}</h3>
-                  <p>状态：{{ item.enabled ? '显示' : '隐藏' }} · 子项：{{ item.children?.length || 0 }} 个</p>
-                </div>
-              </div>
-            </div>
-          </template>
-
-          <!-- 4. 关于我们预览 -->
-          <template v-else-if="activeModule === 'about'">
-            <div class="pw-module-bar">
-              <strong>关于我们单页草稿 (ABOUT)</strong>
-              <div class="pw-module-bar__actions">
-                <el-button size="small" @click="router.push('/pages/about')">编辑关于我们</el-button>
-                <el-button
-                  v-if="isAdmin && configs.ABOUT?.hasUnpublishedChanges"
-                  size="small"
-                  type="success"
-                  :loading="publishing"
-                  @click="handlePublishConfigKey('ABOUT')"
-                >
-                  发布关于我们
-                </el-button>
-              </div>
-            </div>
-            <div class="pw-content-body">
-              <el-descriptions :column="2" border>
-                <el-descriptions-item label="首屏标题">{{ configs.ABOUT?.draft?.heroTitle || '未配置' }}</el-descriptions-item>
-                <el-descriptions-item label="企业简介标题">{{ configs.ABOUT?.draft?.introTitle || '关于我们' }}</el-descriptions-item>
-                <el-descriptions-item label="管理团队人数">{{ configs.ABOUT?.draft?.teamMembers?.length || 0 }} 人</el-descriptions-item>
-                <el-descriptions-item label="发展历程节点">{{ configs.ABOUT?.draft?.milestones?.length || 0 }} 条</el-descriptions-item>
-                <el-descriptions-item label="共享资料数">{{ configs.ABOUT?.draft?.resources?.length || 0 }} 项</el-descriptions-item>
-                <el-descriptions-item label="服务网点数">{{ configs.ABOUT?.draft?.offices?.length || 0 }} 个</el-descriptions-item>
-              </el-descriptions>
-            </div>
-          </template>
-
-          <!-- 5. 联系我们预览 -->
-          <template v-else-if="activeModule === 'contact'">
-            <div class="pw-module-bar">
-              <strong>联系我们与短信验证码留资草稿 (CONTACT)</strong>
-              <div class="pw-module-bar__actions">
-                <el-button size="small" @click="router.push('/pages/contact')">编辑联系我们</el-button>
-                <el-button
-                  v-if="isAdmin && configs.CONTACT?.hasUnpublishedChanges"
-                  size="small"
-                  type="success"
-                  :loading="publishing"
-                  @click="handlePublishConfigKey('CONTACT')"
-                >
-                  发布联系我们
-                </el-button>
-              </div>
-            </div>
-            <div class="pw-content-body">
-              <el-descriptions :column="2" border>
-                <el-descriptions-item label="公司全称">{{ configs.CONTACT?.draft?.companyName || '未配置' }}</el-descriptions-item>
-                <el-descriptions-item label="咨询热线">{{ configs.CONTACT?.draft?.phone || '未配置' }}</el-descriptions-item>
-                <el-descriptions-item label="商务邮箱">{{ configs.CONTACT?.draft?.email || '未配置' }}</el-descriptions-item>
-                <el-descriptions-item label="在线留资通道">
-                  <el-tag :type="configs.CONTACT?.draft?.formEnabled ? 'success' : 'info'" size="small">
-                    {{ configs.CONTACT?.draft?.formEnabled ? '已开启' : '已关闭' }}
-                  </el-tag>
-                </el-descriptions-item>
-                <el-descriptions-item label="手机短信验证码核验">
-                  <el-tag :type="configs.CONTACT?.draft?.smsVerifyEnabled !== false ? 'success' : 'warning'" size="small">
-                    {{ configs.CONTACT?.draft?.smsVerifyEnabled !== false ? '强制核验' : '已关闭' }}
-                  </el-tag>
-                </el-descriptions-item>
-                <el-descriptions-item label="总部地址">{{ configs.CONTACT?.draft?.address || '未配置' }}</el-descriptions-item>
-              </el-descriptions>
-            </div>
-          </template>
-
-          <!-- 6. 隐私说明预览 -->
-          <template v-else-if="activeModule === 'privacy'">
-            <div class="pw-module-bar">
-              <strong>隐私说明单页草稿 (PRIVACY)</strong>
-              <div class="pw-module-bar__actions">
-                <el-button size="small" @click="router.push('/pages/privacy')">编辑隐私说明</el-button>
-                <el-button
-                  v-if="isAdmin && configs.PRIVACY?.hasUnpublishedChanges"
-                  size="small"
-                  type="success"
-                  :loading="publishing"
-                  @click="handlePublishConfigKey('PRIVACY')"
-                >
-                  发布隐私说明
-                </el-button>
-              </div>
-            </div>
-            <div class="pw-content-body">
-              <ArticleBody :html="configs.PRIVACY?.draft?.bodyHtml" title="隐私说明" :show-toc="false" />
-            </div>
-          </template>
-        </div>
+      <!-- 右侧真实官网 iframe 预演舞台 -->
+      <main class="studio-stage" :class="`viewport-${viewport}`">
+        <div v-if="iframeLoading" class="iframe-loading">正在渲染真实官网页面...</div>
+        <ScaledPreviewFrame
+          ref="previewFrameRef"
+          :src="iframeSrc"
+          :viewport="viewport"
+          :expand-to-document-height="false"
+          title="官网实景预演画布"
+          @load="iframeLoading = false"
+        />
       </main>
     </div>
   </div>
 </template>
 
 <style scoped>
-.preview-workbench {
-  min-height: 100vh;
-  background: #f1f5f9;
+.studio-shell {
+  height: 100vh;
   display: flex;
   flex-direction: column;
+  background: #e2e8f0;
+  overflow: hidden;
 }
 
-.pw-topbar {
-  height: 56px;
-  padding: 0 20px;
-  background: #0f172a;
-  color: #ffffff;
+.studio-bar {
+  flex: none;
+  min-height: 54px;
+  background: #0b1120;
+  color: #f8fafc;
+  padding: 8px 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  position: sticky;
-  top: 0;
-  z-index: 40;
+  gap: 12px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
 }
 
-.pw-topbar__left,
-.pw-topbar__right {
+.studio-bar__left,
+.studio-bar__center,
+.studio-bar__right {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
-.pw-topbar__divider {
-  color: rgba(255, 255, 255, 0.25);
+.rail-toggle-btn {
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
 }
 
-.pw-topbar__title {
-  font-size: 14px;
+.rail-toggle-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
 }
 
-.pw-ext-link {
-  color: #93c5fd;
-  font-size: 13px;
+.studio-badge {
+  background: #f59e0b;
+  color: #0b1120;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 10px;
+  border-radius: 999px;
+}
+
+.studio-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.studio-status__mod {
+  font-weight: 600;
+  color: #f1f5f9;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-status__ver {
+  color: #94a3b8;
+  font-size: 12px;
+}
+
+.ext-open-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 11px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #e2e8f0;
   text-decoration: none;
+  font-size: 12px;
 }
 
-.pw-ext-link:hover {
-  text-decoration: underline;
+.ext-open-btn:hover {
+  border-color: #60a5fa;
+  color: #ffffff;
 }
 
-.pw-main-layout {
+.studio-body {
   flex: 1;
-  display: grid;
-  grid-template-columns: 320px minmax(0, 1fr);
-  min-height: calc(100vh - 56px);
+  min-height: 0;
+  display: flex;
 }
 
-.pw-sidebar {
+.studio-rail {
+  width: 268px;
+  flex: none;
   background: #ffffff;
-  border-right: 1px solid #e2e8f0;
-  padding: 20px;
+  border-right: 1px solid #cbd5e1;
+  overflow-y: auto;
+  padding: 14px 12px 24px;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 18px;
 }
 
-.pw-sidebar__heading {
-  font-size: 13px;
-  font-weight: 700;
-  color: #0f172a;
-  margin: 0 0 12px;
-}
-
-.pw-nav-list {
+.rail-alert-box {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 8px;
+  padding: 10px;
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.pw-nav-btn {
+.rail-alert-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #92400e;
+}
+
+.rail-alert-item {
+  border: none;
+  background: #ffffff;
+  border-radius: 6px;
+  padding: 6px 8px;
+  text-align: left;
+  font-size: 12px;
+  color: #92400e;
+  cursor: pointer;
+}
+
+.rail-alert-item:hover {
+  background: #fef3c7;
+}
+
+.rail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rail-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #64748b;
+  padding: 0 8px 4px;
+  text-transform: uppercase;
+}
+
+.rail-link {
   width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 12px;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  background: #ffffff;
+  gap: 8px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #1e293b;
   font-size: 13px;
-  font-weight: 500;
-  color: #334155;
   cursor: pointer;
   text-align: left;
 }
 
-.pw-nav-btn:hover {
-  border-color: #93c5fd;
-  background: #f8fafc;
+.rail-link:hover {
+  background: #f1f5f9;
 }
 
-.pw-nav-btn.is-active {
-  border-color: #2563eb;
+.rail-link.is-active {
   background: #eff6ff;
   color: #1d4ed8;
   font-weight: 600;
 }
 
-.pw-health-ok {
-  padding: 12px;
-  background: #ecfdf5;
-  border: 1px solid #a7f3d0;
-  border-radius: 8px;
-  color: #047857;
-  font-size: 13px;
-}
-
-.pw-health-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.pw-health-item {
-  padding: 10px 12px;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  background: #f8fafc;
-}
-
-.pw-health-item__top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 6px;
-}
-
-.pw-health-item__msg {
-  margin: 0;
-  font-size: 12.5px;
-  color: #475569;
-}
-
-.pw-stage-wrap {
-  padding: 24px;
-  overflow-y: auto;
-  display: flex;
-  justify-content: center;
-}
-
-.pw-canvas {
-  width: 100%;
-  max-width: 1200px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
+.rail-link__text {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.05);
-  transition: max-width 0.25s ease;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.pw-canvas.is-tablet {
-  max-width: 820px;
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
 }
 
-.pw-canvas.is-mobile {
-  max-width: 390px;
+.dot-ok {
+  background: #10b981;
 }
 
-.pw-module-bar {
-  padding: 16px 24px;
-  background: #f8fafc;
-  border-bottom: 1px solid #e2e8f0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+.dot-warn {
+  background: #f59e0b;
 }
 
-.pw-module-bar__sub {
-  margin-left: 10px;
-  font-size: 12px;
-  color: #64748b;
+.dot-draft {
+  background: #94a3b8;
 }
 
-.pw-module-bar__actions {
-  display: flex;
-  gap: 8px;
-}
-
-.pw-content-banner {
-  padding: 48px 36px;
-  background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
-  color: #ffffff;
-}
-
-.pw-content-banner__meta {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 13px;
-  color: #94a3b8;
-  margin-bottom: 14px;
-}
-
-.pw-content-banner__title {
-  font-size: 28px;
-  font-weight: 700;
-  color: #ffffff;
-  margin: 0 0 12px;
-}
-
-.pw-content-banner__sub {
-  font-size: 15px;
-  color: #cbd5e1;
-  margin: 0;
-}
-
-.pw-content-body,
-.pw-home-body {
-  padding: 32px 36px;
-  display: flex;
-  flex-direction: column;
-  gap: 32px;
-}
-
-.pw-hero {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.pw-hero-slide {
-  padding: 28px;
-  border-radius: 10px;
-  background: #0f172a;
-  color: #ffffff;
-}
-
-.pw-hero-slide h2 {
-  color: #ffffff;
-  margin: 8px 0;
-  font-size: 22px;
-}
-
-.pw-hero-slide p {
-  color: #cbd5e1;
-  font-size: 14px;
-  margin: 0 0 16px;
-}
-
-.pw-hero-slide__foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.pw-struct-sec h2 {
-  font-size: 18px;
-  font-weight: 700;
-  margin: 0 0 16px;
-  color: #0f172a;
-}
-
-.pw-sec-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-
-.pw-sec-head h2 {
-  margin: 0;
-}
-
-.pw-grid-2 {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.pw-grid-3 {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.pw-grid-4 {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.pw-card {
-  padding: 18px;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  background: #f8fafc;
-}
-
-.pw-card h3 {
-  font-size: 15px;
-  margin: 0 0 8px;
-  color: #0f172a;
-}
-
-.pw-card p {
-  font-size: 13px;
-  color: #475569;
-  margin: 0;
-  line-height: 1.6;
-}
-
-.pw-badge {
-  display: inline-block;
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 8px;
+.mini-badge {
+  font-size: 10.5px;
+  padding: 1px 6px;
   border-radius: 4px;
-  background: #eff6ff;
-  color: #2563eb;
-  margin-bottom: 6px;
+  background: #dbeafe;
+  color: #1d4ed8;
+  flex: none;
 }
 
-.pw-metric {
-  padding: 16px;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  text-align: center;
-}
-
-.pw-metric strong {
-  display: block;
-  font-size: 24px;
-  color: #2563eb;
-}
-
-.pw-metric span {
-  font-size: 12.5px;
-  color: #64748b;
-}
-
-.pw-quote {
-  margin: 0;
-  padding: 20px 24px;
-  border-left: 4px solid #2563eb;
-  background: #f8fafc;
-  border-radius: 0 8px 8px 0;
-}
-
-.pw-subitems {
-  margin-top: 10px;
+.rail-edit-btn {
+  width: 100%;
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: 6px;
+  padding: 7px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
 }
 
-.pw-subtag {
-  font-size: 12px;
-  padding: 2px 8px;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 4px;
+.rail-edit-btn:hover {
+  border-color: #2563eb;
+  color: #1d4ed8;
+  background: #eff6ff;
 }
 
-.pw-empty-block {
-  padding: 36px;
-  text-align: center;
-  border: 1px dashed #cbd5e1;
-  border-radius: 8px;
-  color: #64748b;
+.rail-edit-arrow {
+  font-size: 11.5px;
+  color: #2563eb;
+  flex: none;
 }
 
-.pw-muted {
-  color: #94a3b8;
-  font-size: 13px;
+.studio-stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  background: #cbd5e1;
 }
 
-@media (max-width: 960px) {
-  .pw-main-layout {
-    grid-template-columns: 1fr;
-  }
-  .pw-grid-2,
-  .pw-grid-3,
-  .pw-grid-4 {
-    grid-template-columns: 1fr;
-  }
+.iframe-loading {
+  position: absolute;
+  inset: 37px 0 0 0;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.85);
+  color: #475569;
+  font-size: 14px;
+  font-weight: 500;
+  pointer-events: none;
 }
 </style>

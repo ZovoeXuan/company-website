@@ -18,12 +18,12 @@ usePageMeta(() => ({
 }))
 
 async function loadPrivacy() {
-  loading.value = true
+  if (!data.value) loading.value = true
   failed.value = false
   try {
     data.value = await getPrivacy()
   } catch {
-    failed.value = true
+    if (!data.value) failed.value = true
   } finally {
     loading.value = false
   }
@@ -39,9 +39,9 @@ onMounted(loadPrivacy)
 <template>
   <div>
     <PageHeader
-      title="隐私说明"
+      :title="data?.title || '隐私说明'"
       eyebrow="LEGAL"
-      :crumbs="[{ label: '首页', path: '/' }, { label: '隐私说明' }]"
+      :crumbs="[{ label: '首页', path: '/' }, { label: data?.title || '隐私说明' }]"
     />
 
     <div v-if="loading" class="container state" aria-busy="true">
@@ -54,12 +54,18 @@ onMounted(loadPrivacy)
       </EmptyState>
     </div>
 
-    <section v-else-if="data && data.bodyHtml" class="section">
+    <section v-else-if="data" class="section">
       <div class="container narrow">
         <p v-if="data.updatedAt" class="updated">
           最近更新：<time :datetime="data.updatedAt">{{ data.updatedAt }}</time>
         </p>
-        <ArticleBody :html="data.bodyHtml" title="隐私说明" :show-toc="false" />
+        <ArticleBody
+          v-if="data.bodyHtml && data.bodyHtml.trim()"
+          :html="data.bodyHtml"
+          :title="data.title || '隐私说明'"
+          :show-toc="false"
+        />
+        <div v-else class="privacy-empty">暂无正文内容，请在左侧编辑后右侧实时同步显示</div>
       </div>
     </section>
 
@@ -70,6 +76,15 @@ onMounted(loadPrivacy)
 </template>
 
 <style scoped>
+.privacy-empty {
+  padding: 48px 24px;
+  text-align: center;
+  border-radius: 12px;
+  border: 1px dashed #cbd5e1;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 14px;
+}
 .narrow {
   max-width: 820px;
 }

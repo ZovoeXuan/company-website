@@ -1,17 +1,17 @@
 :root {
-  --a-text: #101014;
-  --a-text-muted: #5f6470;
-  --a-border: rgba(16, 16, 20, 0.1);
-  --a-bg: #f5f7fa;
-  --a-brand: #5b4be8;
-  --a-brand-soft: #eeebff;
-  --el-color-primary: #5b4be8;
-  --el-color-primary-light-3: #8b7df0;
-  --el-color-primary-light-5: #aaa0f4;
-  --el-color-primary-light-7: #c9c2f8;
-  --el-color-primary-light-9: #f0edff;
+  --a-text: #0f172a;
+  --a-text-muted: #475569;
+  --a-border: rgba(15, 23, 42, 0.1);
+  --a-bg: #f4f6f9;
+  --a-brand: #2563eb;
+  --a-brand-soft: #eff6ff;
+  --el-color-primary: #2563eb;
+  --el-color-primary-light-3: #60a5fa;
+  --el-color-primary-light-5: #93c5fd;
+  --el-color-primary-light-7: #bfdbfe;
+  --el-color-primary-light-9: #eff6ff;
   --el-border-radius-base: 8px;
-  font-family: 'MiSans', 'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  font-family: 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', system-ui, sans-serif;
   color: var(--a-text);
   -webkit-font-smoothing: antialiased;
 }
@@ -44,14 +44,12 @@ p {
   margin: 0;
 }
 
-/* 全局表单与控件间距规范：防止单行中文标签折行破损，保证表单视觉统一整洁 */
 .el-form-item__label {
   white-space: nowrap !important;
   word-break: keep-all !important;
   font-weight: 500;
 }
 
-/* 工具栏与开关间距规范：防止开关与操作按钮紧贴黏在一起 */
 .tab-toolbar {
   display: flex;
   align-items: center;
@@ -63,4 +61,3 @@ p {
   border: 1px solid #e2e8f0;
   border-radius: 8px;
 }
-
