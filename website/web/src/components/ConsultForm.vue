@@ -33,6 +33,7 @@ const VALID_SOURCE_POSITIONS = new Set([
   'FLOATING',
   'NAVIGATION',
   'FOOTER',
+  'AI_AGENT',
   'OTHER_CTA',
 ])
 

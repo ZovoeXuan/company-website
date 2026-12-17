@@ -1,5 +1,6 @@
 package com.company.cms.site;
 
+import com.company.cms.ai.event.CmsPublishedChangeEvent;
 import com.company.cms.auth.CmsPrincipal;
 import com.company.cms.common.ApiException;
 import com.company.cms.common.ErrorCode;
@@ -11,6 +12,7 @@ import com.company.cms.media.MediaRefRepository;
 import com.company.cms.revision.RevisionRepository;
 import com.company.cms.revision.RevisionService;
 import com.company.cms.system.AuditLogService;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
@@ -55,12 +57,14 @@ public class SiteConfigService {
     private final ContentRefRepository contentRefs;
     private final PublicVersionService versionService;
     private final RevisionRepository revisions;
+    private final ApplicationEventPublisher eventPublisher;
 
     public SiteConfigService(SiteConfigRepository repository, SiteConfigValidator validator,
                              LinkResolver links, AuditLogService audit,
                              MediaRefRepository mediaRefs, ContentRefRepository contentRefs,
                              PublicVersionService versionService,
-                             RevisionRepository revisions) {
+                             RevisionRepository revisions,
+                             ApplicationEventPublisher eventPublisher) {
         this.repository = repository;
         this.validator = validator;
         this.links = links;
@@ -69,6 +73,7 @@ public class SiteConfigService {
         this.contentRefs = contentRefs;
         this.versionService = versionService;
         this.revisions = revisions;
+        this.eventPublisher = eventPublisher;
     }
 
     public Map<String, Object> adminView(SiteConfigKey key) {
@@ -156,6 +161,10 @@ public class SiteConfigService {
         audit.success(actor.id(), "CONFIG_PUBLISH", "CONFIG", row.id(),
                 row.draftVersion(), row.draftVersion(), "发布配置 " + key.name());
         versionService.evictAfterCommitOrNow();
+        if (key == SiteConfigKey.SITE || key == SiteConfigKey.ABOUT || key == SiteConfigKey.CONTACT) {
+            eventPublisher.publishEvent(CmsPublishedChangeEvent.siteConfigChanged(
+                    key, CmsPublishedChangeEvent.ChangeAction.PUBLISHED, actor.id()));
+        }
     }
 
     @Transactional
@@ -249,6 +258,10 @@ public class SiteConfigService {
                     afterDraft.draftVersion(), afterDraft.draftVersion(),
                     "从历史版本 v" + fromVersion + " 复原并发布配置 " + key.name());
             versionService.evictAfterCommitOrNow();
+            if (key == SiteConfigKey.SITE || key == SiteConfigKey.ABOUT || key == SiteConfigKey.CONTACT) {
+                eventPublisher.publishEvent(CmsPublishedChangeEvent.siteConfigChanged(
+                        key, CmsPublishedChangeEvent.ChangeAction.PUBLISHED, actor.id()));
+            }
         } else {
             audit.success(actor.id(), "CONFIG_RESTORE", "CONFIG", afterDraft.id(),
                     afterDraft.draftVersion(), afterDraft.publishedVersion(),

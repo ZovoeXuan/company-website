@@ -593,3 +593,56 @@ export interface LeadSubmitResult {
   accepted: boolean
   receiptNo: string
 }
+
+export type AiDefaultMode = 'FULLSCREEN_AI' | 'HYBRID'
+export type MascotMode = 'idle' | 'listening' | 'thinking' | 'speaking' | 'happy' | 'curious'
+
+export interface PublicAiConfig {
+  enabled: boolean
+  defaultMode: AiDefaultMode
+  theme: 'light' | 'dark'
+  agentName: string
+  welcomeTitle: string
+  welcomeSubtitle: string
+  voiceEnabled: boolean
+  contextMemoryLimit?: number
+  quickPrompts: string[]
+}
+
+export interface AiHistoryTurn {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+export interface AiChatStreamPayload {
+  sessionId: string
+  message: string
+  history: AiHistoryTurn[]
+}
+
+export interface AiRecommendedCard {
+  id: string
+  contentType: string
+  title: string
+  summary: string
+  coverUrl: string
+  url: string
+  reason: string
+}
+
+export interface AiCitationItem {
+  docId: string
+  title: string
+}
+
+export interface AiLeadPrompt {
+  enabled: boolean
+  title: string
+  prefillDemand: string
+}
+
+export interface AiDoneEvent {
+  logId: string
+  hitStatus: 'HIT' | 'LOW_CONFIDENCE' | 'OUT_OF_SCOPE' | 'ERROR' | string
+  citations: AiCitationItem[]
+}

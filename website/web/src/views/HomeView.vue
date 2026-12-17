@@ -1,11 +1,13 @@
 <!-- 对应源码路径: website/web/src/views/HomeView.vue -->
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import AiHeroStage from '@/components/AiHeroStage.vue'
 import { getHome, getSite } from '@/api/public'
 import { isVideoMediaUrl } from '@/composables/livePreviewBridge'
 import { isDraftPreviewMode } from '@/composables/previewMode'
 import { openConsult } from '@/composables/consult'
+import { usePublicAiConfig } from '@/composables/useAiConfig'
 import { usePageMeta } from '@/composables/usePageMeta'
 import { useRealtimeSync } from '@/composables/useRealtimeSync'
 import { HOME_FEATURE_ITEMS } from '@/data/homeFeatures'
@@ -23,7 +25,41 @@ const route = useRoute()
 const router = useRouter()
 const data = ref<HomeView | null>(null)
 const siteName = ref('企业官网')
+const siteLogoUrl = ref<string | null>(null)
 const heroIndex = ref(0)
+const { aiConfig, aiConfigLoaded, loadPublicAiConfig } = usePublicAiConfig()
+
+const isBrowseQuery = computed(() => route.query.mode === 'browse')
+const aiEnabled = computed(() => Boolean(aiConfigLoaded.value && aiConfig.value?.enabled))
+const aiMode = computed(() => aiConfig.value?.defaultMode || 'FULLSCREEN_AI')
+const showAiStage = computed(() => aiEnabled.value && (aiMode.value === 'HYBRID' || !isBrowseQuery.value))
+const showCmsContent = computed(
+  () => isBrowseQuery.value || (aiConfigLoaded.value && (!aiEnabled.value || aiMode.value === 'HYBRID')),
+)
+
+function scrollToCmsContent() {
+  void nextTick(() => {
+    const el = document.getElementById('cms-home-content')
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  })
+}
+
+function handleExploreBrowse() {
+  const nextQuery: Record<string, string> = {}
+  for (const [k, v] of Object.entries(route.query)) {
+    if (typeof v === 'string' && v) nextQuery[k] = v
+  }
+  nextQuery.mode = 'browse'
+  void router.replace({ path: '/', query: nextQuery }).then(() => {
+    if (aiMode.value === 'HYBRID') {
+      scrollToCmsContent()
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  })
+}
 
 let heroTimer: number | null = null
 
@@ -672,6 +708,7 @@ async function loadHomeData() {
     ])
     if (homeRes) data.value = homeRes
     if (siteRes?.siteName) siteName.value = siteRes.siteName
+    if (siteRes?.logoUrl !== undefined) siteLogoUrl.value = siteRes.logoUrl || '/images/brand-logo.png'
   } finally {
     startHeroRotation()
     startFeatureAutoplay()
@@ -679,13 +716,29 @@ async function loadHomeData() {
   }
 }
 
-useRealtimeSync(['homeVersion', 'contentVersion', 'siteConfigVersion'], () => {
+useRealtimeSync(['homeVersion', 'contentVersion', 'siteConfigVersion'], (changed, force) => {
   void loadHomeData()
+  if (force || changed.includes('siteConfigVersion')) {
+    void loadPublicAiConfig(true)
+  }
 })
 
-onMounted(() => {
+watch(
+  () => route.query.mode,
+  (mode) => {
+    if (mode === 'browse' && aiEnabled.value && aiMode.value === 'HYBRID') {
+      scrollToCmsContent()
+    }
+  },
+)
+
+onMounted(async () => {
   syncFeatureFromRoute()
   void loadHomeData()
+  await loadPublicAiConfig()
+  if (isBrowseQuery.value && aiEnabled.value && aiMode.value === 'HYBRID') {
+    scrollToCmsContent()
+  }
   updateNewsPerSlide()
   window.addEventListener('resize', updateNewsPerSlide, { passive: true })
 })
@@ -699,8 +752,20 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="home-page">
-    <!-- ==================== 1. 首屏全宽横向轮播横幅 ==================== -->
+  <div class="home-page" :class="{ 'home-page--with-ai': showAiStage }">
+    <div v-if="!aiConfigLoaded && !isBrowseQuery" class="home-boot-shell" aria-hidden="true"></div>
+
+    <AiHeroStage
+      v-if="showAiStage && aiConfig"
+      :config="aiConfig"
+      :mode="aiMode"
+      :site-name="siteName"
+      :logo-url="siteLogoUrl"
+      @browse="handleExploreBrowse"
+    />
+
+    <div v-if="showCmsContent" id="cms-home-content" class="cms-home-content">
+      <!-- ==================== 1. 首屏全宽横向轮播横幅 ==================== -->
     <section
       class="wly-hero"
       aria-roledescription="carousel"
@@ -1305,6 +1370,7 @@ onBeforeUnmount(() => {
         </div>
       </section>
     </template>
+    </div>
   </div>
 </template>
 
@@ -1312,6 +1378,19 @@ onBeforeUnmount(() => {
 .home-page {
   background: #ffffff;
   color: #1f2329;
+}
+
+.home-boot-shell {
+  min-height: 100dvh;
+  background: #f6f7f9;
+}
+
+.cms-home-content {
+  scroll-margin-top: var(--header-height, 88px);
+}
+
+.home-page--with-ai .cms-home-content > .wly-hero {
+  margin-top: 0;
 }
 
 /* ==================== 1. 首屏全宽横向轮播横幅 ==================== */

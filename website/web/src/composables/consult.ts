@@ -9,6 +9,7 @@ export interface ConsultOptions {
   contentId?: string | number
   title?: string
   initialDemand?: string
+  prefillDemand?: string
 }
 
 interface ConsultDialogState {
@@ -52,7 +53,7 @@ export function openConsult(options: ConsultOptions = {}) {
   dialog.contentType = options.contentType
   dialog.contentId = options.contentId != null ? String(options.contentId) : undefined
   dialog.title = options.title
-  dialog.initialDemand = options.initialDemand
+  dialog.initialDemand = options.prefillDemand ?? options.initialDemand
   dialog.open = true
 }
 

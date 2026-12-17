@@ -1,5 +1,6 @@
 package com.company.cms.content;
 
+import com.company.cms.ai.event.CmsPublishedChangeEvent;
 import com.company.cms.auth.CmsPrincipal;
 import com.company.cms.common.ApiException;
 import com.company.cms.common.ErrorCode;
@@ -14,6 +15,7 @@ import com.company.cms.revision.RevisionRepository;
 import com.company.cms.site.PublicVersionService;
 import com.company.cms.site.SiteConfigRepository;
 import com.company.cms.system.AuditLogService;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
@@ -57,6 +59,7 @@ public class ContentService {
     private final HtmlSanitizer htmlSanitizer;
     private final PublicVersionService versionService;
     private final RevisionRepository revisions;
+    private final ApplicationEventPublisher eventPublisher;
 
     public ContentService(ContentRepository contents, CategoryRepository categories,
                           SiteConfigRepository siteConfigs,
@@ -64,7 +67,8 @@ public class ContentService {
                           ContentRefRepository contentRefs, AuditLogService audit,
                           ObjectMapper objectMapper, HtmlSanitizer htmlSanitizer,
                           PublicVersionService versionService,
-                          RevisionRepository revisions) {
+                          RevisionRepository revisions,
+                          ApplicationEventPublisher eventPublisher) {
         this.contents = contents;
         this.categories = categories;
         this.siteConfigs = siteConfigs;
@@ -76,6 +80,7 @@ public class ContentService {
         this.htmlSanitizer = htmlSanitizer;
         this.versionService = versionService;
         this.revisions = revisions;
+        this.eventPublisher = eventPublisher;
     }
 
     // ---------- 查询 ----------
@@ -267,6 +272,8 @@ public class ContentService {
                 row.draftVersion(), row.draftVersion(),
                 "发布 " + row.contentType().name() + "：" + projectedTitle);
         versionService.evictAfterCommitOrNow();
+        eventPublisher.publishEvent(CmsPublishedChangeEvent.contentChanged(
+                row.contentType(), id, CmsPublishedChangeEvent.ChangeAction.PUBLISHED, actor.id()));
     }
 
     @Transactional
@@ -362,6 +369,8 @@ public class ContentService {
                     afterDraft.draftVersion(), afterDraft.draftVersion(),
                     "从历史版本 v" + fromVersion + " 复原并发布 " + afterDraft.contentType().name() + "：" + projectedTitle);
             versionService.evictAfterCommitOrNow();
+            eventPublisher.publishEvent(CmsPublishedChangeEvent.contentChanged(
+                    afterDraft.contentType(), id, CmsPublishedChangeEvent.ChangeAction.PUBLISHED, actor.id()));
         } else {
             audit.success(actor.id(), "CONTENT_RESTORE", "CONTENT", id,
                     afterDraft.draftVersion(), afterDraft.publishedVersion(),
@@ -379,6 +388,8 @@ public class ContentService {
         audit.success(actor.id(), "CONTENT_OFFLINE", "CONTENT", id,
                 "下线 " + row.contentType().name() + "：" + row.publishedTitle());
         versionService.evictAfterCommitOrNow();
+        eventPublisher.publishEvent(CmsPublishedChangeEvent.contentChanged(
+                row.contentType(), id, CmsPublishedChangeEvent.ChangeAction.OFFLINE, actor.id()));
     }
 
     @Transactional
@@ -398,6 +409,8 @@ public class ContentService {
         contentRefs.deleteBySource("CONTENT", id);
         audit.success(actor.id(), "CONTENT_DELETE", "CONTENT", id,
                 "删除 " + row.contentType().name() + "：" + text(row.draft(), "title"));
+        eventPublisher.publishEvent(CmsPublishedChangeEvent.contentChanged(
+                row.contentType(), id, CmsPublishedChangeEvent.ChangeAction.DELETED, actor.id()));
     }
 
     @Transactional

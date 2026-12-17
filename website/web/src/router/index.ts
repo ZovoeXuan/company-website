@@ -17,7 +17,7 @@ const router = createRouter({
   history: createWebHistory(),
   scrollBehavior(to, from, savedPosition) {
     if (savedPosition) return savedPosition
-    if (to.path === from.path && to.query.section !== undefined) return false
+    if (to.path === from.path && (to.query.section !== undefined || to.query.mode !== from.query.mode)) return false
     if (to.hash) return { el: to.hash, behavior: 'smooth' }
     return { top: 0 }
   },

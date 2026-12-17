@@ -5,8 +5,10 @@ import SiteHeader from '@/components/SiteHeader.vue'
 import SiteFooter from '@/components/SiteFooter.vue'
 import ConsultDialog from '@/components/ConsultDialog.vue'
 import VideoModal from '@/components/VideoModal.vue'
+import AiWakeFab from '@/components/AiWakeFab.vue'
 import { ApiError } from '@/api/http'
 import { isDraftPreviewMode, syncPreviewModeFromUrl } from '@/composables/previewMode'
+import { usePublicAiConfig } from '@/composables/useAiConfig'
 import { getCachedSiteStrict } from '@/composables/usePageHero'
 import { useRealtimeSync } from '@/composables/useRealtimeSync'
 import type { SiteConfig } from '@/data/types'
@@ -15,6 +17,15 @@ const route = useRoute()
 const config = ref<SiteConfig | null>(null)
 const notice = ref('')
 const draftBadgeVisible = computed(() => route.query.preview === 'draft' || isDraftPreviewMode())
+const { aiConfig, aiConfigLoaded, loadPublicAiConfig } = usePublicAiConfig()
+const isModeAFullscreenAi = computed(() => {
+  if (route.path !== '/') return false
+  if (route.query.mode === 'browse') return false
+  if (!aiConfigLoaded.value) return true
+  return Boolean(aiConfig.value?.enabled && aiConfig.value.defaultMode === 'FULLSCREEN_AI')
+})
+
+void loadPublicAiConfig()
 
 syncPreviewModeFromUrl()
 
@@ -161,6 +172,7 @@ async function loadSite(force = false) {
 
 useRealtimeSync(['siteConfigVersion'], () => {
   void loadSite(true)
+  void loadPublicAiConfig(true)
 })
 
 watch(
@@ -177,6 +189,7 @@ onMounted(() => {
   notifyStudioRoute('cms-preview:route')
   notifyStudioRoute('cms-preview:ready')
   void loadSite(false)
+  void loadPublicAiConfig()
   if (typeof window !== 'undefined' && window.self !== window.top) {
     prevHtmlOverscroll = document.documentElement.style.overscrollBehavior
     document.documentElement.style.overscrollBehavior = 'contain'
@@ -237,7 +250,7 @@ onBeforeUnmount(() => {
     <a class="skip-link" href="#main">跳到主要内容</a>
 
     <SiteHeader
-      v-if="config"
+      v-if="config && !isModeAFullscreenAi"
       :site-name="config.siteName"
       :nav="config.nav"
       :logo-url="config.logoUrl"
@@ -258,11 +271,12 @@ onBeforeUnmount(() => {
       </RouterView>
     </main>
 
-    <SiteFooter v-if="config" :config="config" />
+    <SiteFooter v-if="config && !isModeAFullscreenAi" :config="config" />
 
-    <!-- 居中预约产品展示弹窗 + 视频播放弹窗 -->
+    <!-- 居中预约产品展示弹窗 + 视频播放弹窗 + 悬浮唤醒 AI 按钮 -->
     <ConsultDialog />
     <VideoModal />
+    <AiWakeFab />
 
     <div v-if="draftBadgeVisible" class="draft-float-pill" role="status">
       <span class="draft-float-pill__dot"></span>

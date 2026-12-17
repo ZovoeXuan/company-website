@@ -13,3 +13,11 @@ cms:
     # openssl rand -base64 32 生成
     encryption-key: 你的手机号加密密钥
     hash-key: 你的摘要密钥
+  ai:
+    enabled: true
+    openai:
+      # 留空时自动启用本地知识库降级回复模式，不影响启动
+      base-url: https://api.openai.com
+      api-key: ""
+      chat-model: gpt-4o-mini
+      embedding-model: ""

@@ -20,6 +20,10 @@ const ServicePagesView = () => import('@/views/ServicePagesView.vue')
 const HomeManageView = () => import('@/views/HomeManageView.vue')
 const LeadListView = () => import('@/views/LeadListView.vue')
 const PreviewHomeView = () => import('@/views/PreviewHomeView.vue')
+const KbDocumentView = () => import('@/views/ai/KbDocumentView.vue')
+const AiPlaygroundView = () => import('@/views/ai/AiPlaygroundView.vue')
+const AiLogsView = () => import('@/views/ai/AiLogsView.vue')
+const AiSettingsView = () => import('@/views/ai/AiSettingsView.vue')
 
 const contentRoutes = (slug: string, contentType: string, title: string) => [
   {
@@ -83,6 +87,10 @@ const router = createRouter({
         { path: 'pages/privacy', component: PrivacyPageView, meta: { title: '隐私说明' } },
         { path: 'media', component: MediaView, meta: { title: '素材管理' } },
         { path: 'leads', component: LeadListView, meta: { title: '咨询管理', role: 'ADMIN' } },
+        { path: 'ai/knowledge', component: KbDocumentView, meta: { title: '知识库文档' } },
+        { path: 'ai/playground', component: AiPlaygroundView, meta: { title: '调教测试台' } },
+        { path: 'ai/logs', component: AiLogsView, meta: { title: '访客需求池', role: 'ADMIN' } },
+        { path: 'ai/settings', component: AiSettingsView, meta: { title: '智能体配置' } },
         { path: 'system/users', component: UsersView, meta: { title: '账号管理', role: 'ADMIN' } },
         { path: 'system/audit-logs', component: AuditLogsView, meta: { title: '操作日志', role: 'ADMIN' } },
         { path: 'profile/password', component: PasswordView, meta: { title: '修改密码' } },

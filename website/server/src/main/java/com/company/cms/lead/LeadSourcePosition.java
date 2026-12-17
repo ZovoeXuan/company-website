@@ -17,7 +17,8 @@ public enum LeadSourcePosition {
     FLOATING,
     NAVIGATION,
     FOOTER,
-    OTHER_CTA;
+    OTHER_CTA,
+    AI_AGENT;
 
     public static LeadSourcePosition parse(String raw) {
         String value = raw == null ? "" : raw.trim();

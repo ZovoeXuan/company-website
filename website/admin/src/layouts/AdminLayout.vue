@@ -24,6 +24,7 @@ const activeMenu = computed(() => {
   if (p.startsWith('/contents/cases')) return '/contents/cases'
   if (p.startsWith('/contents/news')) return '/contents/news'
   if (p.startsWith('/contents/customers')) return '/contents/customers'
+  if (p.startsWith('/ai/')) return p
   return p
 })
 
@@ -69,6 +70,10 @@ const ALL_COMMANDS: CmdAction[] = [
   { id: 'privacy', title: '隐私说明', category: '单页管理', path: '/pages/privacy', keywords: 'privacy 隐私说明 协议' },
   { id: 'media', title: '素材管理', category: '素材管理', path: '/media', keywords: 'media 素材 图片 视频 引用' },
   { id: 'leads', title: '咨询管理', category: '咨询管理', path: '/leads', keywords: 'leads 咨询 线索 客户', adminOnly: true },
+  { id: 'ai-kb', title: '知识库文档', category: 'AI 智能体', path: '/ai/knowledge', keywords: 'ai kb 知识库 文档 切片 同步' },
+  { id: 'ai-playground', title: '调教测试台', category: 'AI 智能体', path: '/ai/playground', keywords: 'ai playground 调教 测试 调试 问答' },
+  { id: 'ai-logs', title: '访客需求池', category: 'AI 智能体', path: '/ai/logs', keywords: 'ai logs 访客 需求 未命中 日志 faq', adminOnly: true },
+  { id: 'ai-settings', title: '智能体配置', category: 'AI 智能体', path: '/ai/settings', keywords: 'ai settings 智能体 配置 模型 模式' },
   { id: 'users', title: '账号管理', category: '系统管理', path: '/system/users', keywords: 'users 账号 管理员 编辑', adminOnly: true },
   { id: 'audit', title: '操作日志', category: '系统管理', path: '/system/audit-logs', keywords: 'audit logs 审计 日志', adminOnly: true },
   { id: 'pwd', title: '修改密码', category: '个人设置', path: '/profile/password', keywords: 'password 修改密码' },
@@ -213,6 +218,15 @@ const breadcrumbs = computed(() => {
     items.push({ title: '素材管理' })
   } else if (path === '/leads') {
     items.push({ title: '咨询管理' })
+  } else if (path.startsWith('/ai/')) {
+    items.push({ title: 'AI 智能体', path: '/ai/knowledge' })
+    const aiTabMap: Record<string, string> = {
+      '/ai/knowledge': '知识库文档',
+      '/ai/playground': '调教测试台',
+      '/ai/logs': '访客需求池',
+      '/ai/settings': '智能体配置',
+    }
+    if (aiTabMap[path]) items.push({ title: aiTabMap[path] })
   } else if (path === '/system/users') {
     items.push({ title: '账号管理' })
   } else if (path === '/system/audit-logs') {
@@ -375,6 +389,25 @@ async function onLogout() {
             </el-icon>
             <template #title>咨询管理</template>
           </el-menu-item>
+
+          <!-- 7.5 AI 智能体 -->
+          <el-sub-menu index="ai">
+            <template #title>
+              <el-icon>
+                <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none">
+                  <path d="M12 3a6 6 0 0 1 6 6v2a4 4 0 0 1 2 3.5V16a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-1.5A4 4 0 0 1 6 11V9a6 6 0 0 1 6-6z"></path>
+                  <circle cx="9.5" cy="12.5" r="1"></circle>
+                  <circle cx="14.5" cy="12.5" r="1"></circle>
+                  <path d="M12 3V1"></path>
+                </svg>
+              </el-icon>
+              <span>AI 智能体</span>
+            </template>
+            <el-menu-item index="/ai/knowledge">知识库文档</el-menu-item>
+            <el-menu-item index="/ai/playground">调教测试台</el-menu-item>
+            <el-menu-item v-if="isAdmin" index="/ai/logs">访客需求池</el-menu-item>
+            <el-menu-item index="/ai/settings">智能体配置</el-menu-item>
+          </el-sub-menu>
 
           <!-- 8. 系统管理 -->
           <el-sub-menu v-if="isAdmin" index="system">
